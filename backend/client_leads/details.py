@@ -259,9 +259,16 @@ def duplicate_exists(connection, values, owner, exclude_id=0):
         'SELECT * FROM client_leads WHERE deleted_at IS NULL AND id != ?',
         (exclude_id,),
     )
+    similar = None
     for row in rows:
         other_key, other_emails, other_phones = identities(decode(row))
-        if (similar_client_name(candidate['name'], row['name']) or key == other_key
-                or emails & other_emails or phones & other_phones):
-            return {'id': row['id'], 'name': row['name'], 'company': row['company']}
-    return None
+        matched_email = bool(emails & other_emails)
+        matched_phone = bool(phones & other_phones)
+        if matched_email or matched_phone:
+            reasons = [reason for reason, matched in (('email', matched_email), ('phone', matched_phone)) if matched]
+            return {'id': row['id'], 'name': row['name'], 'company': row['company'],
+                    'match_reason': reasons}
+        if similar is None and (similar_client_name(candidate['name'], row['name']) or key == other_key):
+            similar = {'id': row['id'], 'name': row['name'], 'company': row['company'],
+                       'match_reason': ['name']}
+    return similar

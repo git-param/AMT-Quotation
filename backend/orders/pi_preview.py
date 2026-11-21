@@ -254,6 +254,8 @@ def save_preview(order_id,preview_id=None):
             doc['reference_pending']=True
             doc['source_state']['order']['pi_reference']=original_reference
             preview_id=uuid4().hex
+        if not doc.get('totals',{}).get('lines'):
+            raise ValueError('Add at least one SKU to this order before generating a PI.')
         # Validate the draft here; render only when the PDF is actually requested.
         missing = missing_details(doc)
         if not missing:

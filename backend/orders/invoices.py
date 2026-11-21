@@ -452,7 +452,9 @@ def generate_invoice(order_id):
         if Decimal(state['order'].get('bank_charges', '0')):
             raise ValueError('Use Preview PI to include bank charges in the invoice.')
         state['order']['delivery_terms'] = 'DAP'
-        if not state['lines'] or state['legacy_lines_requiring_review']:
+        if not state['lines']:
+            raise ValueError('Add at least one SKU to this order before generating a PI.')
+        if state['legacy_lines_requiring_review']:
             raise ValueError('Complete and review all order SKU lines before generating a PI.')
         if any(not line.get('hsn_code') or not line.get('item_condition') for line in state['lines']):
             missing = state['pi_line_requirements']

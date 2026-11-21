@@ -115,7 +115,8 @@ The app fetches USD-based INR, AED, GBP, and EUR reference rates from
 [Frankfurter](https://frankfurter.dev/), which combines central bank and other
 official sources. An admin sets the refresh interval (1–168 hours) in
 Configuration; the default is 24 hours. The background refresh runs while
-`app.py` is running. Configuration shows each published rate date, the last
+the app is running, including through Gunicorn and the Waitress entry point in
+`docs/scalability.md`. Configuration shows each published rate date, the last
 fetch time, and the provider site, and offers a manual **Refresh now** action.
 These are daily reference rates, not intraday trading quotes. Each successful
 refresh uses the latest available rate returned by the provider. A failed fetch

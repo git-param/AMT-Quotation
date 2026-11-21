@@ -14,7 +14,13 @@ def main():
     if args.threads < 1 or args.connection_limit < args.threads:
         parser.error('--threads must be positive and --connection-limit must be at least --threads')
     from waitress import serve
-    serve(create_app(), host=args.host, port=args.port, threads=args.threads,
+    app = create_app()
+    # Waitress runs one process, so keep the rate scheduler alongside the server.
+    # This ensures deployments using the documented web entry point do not need
+    # a separately managed scheduler process.
+    from backend.common.live_rates import start_scheduler
+    start_scheduler()
+    serve(app, host=args.host, port=args.port, threads=args.threads,
           connection_limit=args.connection_limit)
 
 

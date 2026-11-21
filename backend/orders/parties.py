@@ -3,7 +3,7 @@
 import re
 
 from backend.client_leads.details import email, phone, text
-from backend.orders.locations import without_gst, phone_block, CALLING_CODES, COUNTRIES
+from backend.orders.locations import without_gst, phone_block, address_only, CALLING_CODES, COUNTRIES
 
 TEXT_FIELDS = ('consignee_text', 'buyer_text', 'notify_text')
 LABELS = {'tel': 'phone', 'tel/phone': 'phone', 'telephone': 'phone', 'phone': 'phone',
@@ -72,7 +72,8 @@ def text_delivery(data, old, country, draft):
         fallback = blocks.get('consignee_text', '')
         linked = key != 'consignee_text' and old.get(key) == old.get('consignee_text')
         value = data.get(key, fallback if linked else old.get(key, fallback))
-        if key!='consignee_text' and isinstance(value,str):value=without_gst(value)
+        if key=='notify_text' and isinstance(value,str):value=without_gst(value)
+        elif key=='buyer_text' and str(country).strip().upper()!='INDIA' and isinstance(value,str):value=without_gst(value)
         blocks[key], parties[key], addresses[key] = parse_block(value, country)
     if not draft:
         if not parties['consignee_text']['name']:
@@ -80,8 +81,16 @@ def text_delivery(data, old, country, draft):
         shipping = addresses['consignee_text']
         if not shipping.get('country'):
             raise ValueError('Add a consignee country or order destination.')
+    buyer_is_separate=data.get('buyer_is_separate', old.get('buyer_is_separate'))
+    if buyer_is_separate is not None and type(buyer_is_separate) is not bool:
+        raise ValueError('Buyer separation flag must be true or false.')
+    if buyer_is_separate is None:
+        buyer_lines='\n'.join(line.strip() for line in blocks['buyer_text'].splitlines() if line.strip())
+        consignee_lines='\n'.join(line.strip() for line in address_only(blocks['consignee_text']).splitlines() if line.strip())
+        buyer_is_separate=buyer_lines.casefold()!=consignee_lines.casefold()
     return {
         **blocks,
+        'buyer_is_separate': buyer_is_separate,
         'consignee': parties['consignee_text'],
         'buyer': parties['buyer_text'], 'notify_party': {
             **parties['notify_text'], 'address': addresses['notify_text']},

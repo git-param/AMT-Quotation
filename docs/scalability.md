@@ -14,7 +14,7 @@ Record each scalability release here with its deployment steps, evidence, and re
 ### Implemented
 
 - Added `backend/scalability/serve.py` to run Flask under Waitress. The default binds to `127.0.0.1:5062` with 16 request threads and a 256-connection limit. Put an HTTPS reverse proxy in front for remote access.
-- Added `backend/scalability/rate_scheduler.py` so the periodic currency update runs in one separate process, independent of the web server. Keep exactly one scheduler instance running. The old `python app.py` development command still starts its embedded scheduler.
+- Currency rate refresh runs in a background thread for `python app.py`, `gunicorn app:app`, and the single-process Waitress entry point. Do not run `backend.scalability.rate_scheduler` alongside these servers; it remains available only for deployments that deliberately manage the scheduler as a separate service.
 - Added `backend/scalability/sqlite.py`. App connections have a 30-second busy timeout and foreign keys enabled. Startup enables persistent SQLite WAL mode after migrations. Keep the database and its WAL files on the **same local host**, on a local filesystem. Do not put the SQLite database on a network share.
 - PI preview PDF validation and PI PDF/XLSX issuance now render before the `BEGIN IMMEDIATE` write transaction. The write phase rechecks access, order version and preview content; a changed snapshot returns HTTP 409. Issuance remains idempotent and commits both files, invoice metadata, order status and audit history together.
 - Added `backend/scalability/load_test.py` for a read-only, authenticated concurrent-user probe. It reports p50, p95, p99, errors and elapsed time. It uses one account in separate sessions and does **not** measure simultaneous writes or PI generation.
@@ -28,13 +28,7 @@ From the project root:
 .\.venv\Scripts\python.exe -m backend.scalability.serve --host 127.0.0.1 --port 5062 --threads 16
 ```
 
-In a **separate** long-lived process:
-
-```powershell
-.\.venv\Scripts\python.exe -m backend.scalability.rate_scheduler
-```
-
-Use one web server command and one scheduler command. Both use the existing `database/quotation.db` and `backend/secret.key`. Back them up together using SQLite's backup API or an SQLite-aware tool; copying a live `.db` file alone can miss committed WAL data. Install a service supervisor for automatic restart, and terminate TLS at a reverse proxy before allowing remote users.
+The Waitress command also starts the currency rate scheduler. Both use the existing `database/quotation.db` and `backend/secret.key`. Back them up together using SQLite's backup API or an SQLite-aware tool; copying a live `.db` file alone can miss committed WAL data. Install a service supervisor for automatic restart, and terminate TLS at a reverse proxy before allowing remote users.
 
 ### Measure
 

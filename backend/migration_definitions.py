@@ -894,5 +894,12 @@ MIGRATIONS = (
         "INSERT OR IGNORE INTO role_permissions(role_code,permission_code) "
         "SELECT 'admin',code FROM permissions WHERE code IN ('devices.manage','audit.view','audit.delete')",
     )),
+    (43, 'user_profile_details', (
+        "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '' CHECK(length(email) <= 254)",
+        "ALTER TABLE users ADD COLUMN profile_photo TEXT NOT NULL DEFAULT ''",
+    )),
+    (44, 'unique_user_emails', (
+        "CREATE UNIQUE INDEX idx_users_email_unique ON users(email COLLATE NOCASE) WHERE trim(email) <> ''",
+    )),
 
 )

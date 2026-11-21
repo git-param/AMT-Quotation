@@ -421,7 +421,10 @@ function renderUserRows(tbody, users, emptyText, columns) {
     const avatar = document.createElement('span');
     avatar.className = 'mg-avatar';
     avatar.style.setProperty('--h', avatarHue(user.username));
-    avatar.textContent = initials(user.username);
+    if (user.profile_photo) {
+      const photo = document.createElement('img'); photo.src = user.profile_photo; photo.alt = '';
+      photo.className = 'mg-avatar mg-avatar-photo'; cell.append(photo);
+    } else { avatar.textContent = initials(user.username); cell.append(avatar); }
     avatar.setAttribute('aria-hidden', 'true');
     const button = document.createElement('button');
     button.type = 'button';
@@ -429,7 +432,7 @@ function renderUserRows(tbody, users, emptyText, columns) {
     button.textContent = user.username;
     button.setAttribute('aria-label', `View details for ${user.username}`);
     button.setAttribute('aria-haspopup', 'dialog');
-    cell.append(avatar, button);
+    cell.append(button);
     name.append(cell);
     const role = document.createElement('td');
     const badge = document.createElement('span');
@@ -469,6 +472,10 @@ function openUserDetails(id) {
   if (!user) return;
   _selectedUserId = id;
   document.getElementById('userDetailsTitle').textContent = user.username;
+  const identityIcon = document.querySelector('#userDetailsDialog .profile-icon');
+  identityIcon.replaceChildren();
+  if (user.profile_photo) { const photo = document.createElement('img'); photo.src=user.profile_photo; photo.alt=''; photo.className='team-profile-photo'; identityIcon.append(photo); }
+  else { const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.7');const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2');const head=document.createElementNS('http://www.w3.org/2000/svg','circle');head.setAttribute('cx','12');head.setAttribute('cy','8');head.setAttribute('r','4');svg.append(head,path);identityIcon.append(svg); }
   document.getElementById('userDetailsMsg').className = 'msg';
   document.getElementById('editUserForm').hidden = true;
   document.getElementById('userDetailsActions').hidden = false;
@@ -483,6 +490,8 @@ function openUserDetails(id) {
   const date = new Date((user.created_at || '').replace(' ', 'T'));
   const values = [
     ['User ID', user.id], ['Name / username', user.username],
+    ['Profile photo', user.profile_photo ? 'Set' : 'Not set'],
+    ['Email', user.email || 'Not provided'],
     ['Department', user.department || 'Not assigned'],
     ['Role', _roles[user.role] || userRoleLabels[user.role] || user.role],
     ['Supervisor', supervisor ? supervisor.username : user.supervisor_user_id ? 'Unavailable supervisor' : 'Unassigned'],
@@ -503,6 +512,7 @@ function editSelectedUser() {
   const user = _users.find(u => u.id === _selectedUserId);
   if (!user) return;
   document.getElementById('editUsername').value = user.username;
+  document.getElementById('editEmail').value = user.email || '';
   fillDepartmentOptions(document.getElementById('editDepartment'), user.department);
   document.getElementById('editPhoneCountryCode').value = user.phone_country_code || '';
   document.getElementById('editPhoneNumber').value = user.phone_number || '';
@@ -591,6 +601,7 @@ document.getElementById('editUserForm').onsubmit = async event => {
   const msg = document.getElementById('userDetailsMsg');
   const body = {
     username: document.getElementById('editUsername').value.trim(),
+    email: document.getElementById('editEmail').value.trim(),
     department: document.getElementById('editDepartment').value.trim(),
     role: document.getElementById('editRole').value,
     is_active: Number(document.getElementById('editStatus').value),
@@ -622,6 +633,7 @@ document.getElementById('editUserForm').onsubmit = async event => {
 
 async function addUser() {
   const username = document.getElementById('newUsername').value.trim();
+  const email = document.getElementById('newEmail').value.trim();
   const password = document.getElementById('newPassword').value.trim();
   const role     = document.getElementById('newRole').value;
   const department = document.getElementById('newDepartment').value.trim();
@@ -638,13 +650,14 @@ async function addUser() {
 
   const resp = await fetch('/api/manager/users/add', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ username, password, role, department, ...phone })
+    body: JSON.stringify({ username, password, role, department, email, ...phone })
   });
   if ([401, 403].includes(resp.status)) { showAccessError(resp.status); return; }
   const data = await resp.json();
   if (resp.ok) {
     showMsg(msg, `User "${username}" added successfully`, true);
     document.getElementById('newUsername').value = '';
+    document.getElementById('newEmail').value = '';
     document.getElementById('newPassword').value = '';
     document.getElementById('newDepartment').value = '';
     document.getElementById('newPhoneCountryCode').value = '';

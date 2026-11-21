@@ -32,9 +32,11 @@ def create_app():
     from backend.orders.routes import bp as orders_bp
     from backend.settings import bp as settings_bp
     from backend.audit.routes import bp as audit_bp
+    from backend.profile.routes import bp as profile_bp
     for blueprint in (
             login_bp, manager_bp, quotation_bp, search_bp, price_history_bp, images_bp, sources_bp,
-            leads_bp, access_bp, enquiries_bp, lines_bp, orders_bp, settings_bp, audit_bp):
+            leads_bp, access_bp, enquiries_bp, lines_bp, orders_bp, settings_bp, audit_bp,
+            profile_bp):
         app.register_blueprint(blueprint)
 
     @app.before_request
@@ -47,7 +49,8 @@ def create_app():
         user = get_current_user()
         if (user and user['role'] == 'user'
                 and not path.startswith(('/static/common/',
-                                         '/static/quotation_tool/'))):
+                                         '/static/quotation_tool/',
+                                         '/static/profile/'))):
             return jsonify(error='This account can access only the Quotation Tool.'), 403
         return None
 

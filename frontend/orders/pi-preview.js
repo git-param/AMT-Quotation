@@ -59,6 +59,8 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   }
   function contactWarnings(notify=false){
     const party=inputs.find(item=>item.path==='delivery.consignee_text');
+    const separateBuyer=state.document.delivery.buyer_is_separate===true;
+    const gstParty=separateBuyer?inputs.find(item=>item.path==='delivery.buyer_text'):party;
     const missing=[];
     const details=party?.input.value||'';
     const destination=inputs.find(item=>item.path==='order.destination')?.input.value||state.document.order.destination||'';
@@ -69,11 +71,11 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       ['Email',/^\s*E-?mail\s*:\s*(.*)$/im]
     ]){
       if(label==='GST No.'&&destination.trim().toUpperCase()!=='INDIA')continue;
-      const value=details.match(pattern)?.[1].trim()||'';
-      if(!value||value.includes('*required')||(label==='Tel/Phone'&&value.replace(/\D/g,'').length<7))missing.push(label);
+      const value=(label==='GST No.'?(gstParty?.input.value||''):details).match(pattern)?.[1].trim()||'';
+      if(!value||value.includes('*required')||(label==='Tel/Phone'&&value.replace(/\D/g,'').length<7))missing.push(label==='GST No.'&&separateBuyer?'Buyer GST No.':label);
     }
     if(notify&&missing.length){
-      const message='Missing consignee details: '+missing.join(', ')+'. PDF/Excel generation can continue.';
+      const message='Missing required details: '+missing.join(', ')+'. PDF/Excel generation can continue.';
       status.textContent=message;status.classList.add('error');
       window.skuFeedback?.show(message,true);
     }
@@ -152,6 +154,19 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
         countryWrap.append(buyerCountry);group.append(countryWrap);
       }
       const input=field(group,path==='delivery.buyer_text'?'Buyer details':'Notify details',value,path,true);
+      if(path==='delivery.buyer_text'){
+        const surface=node('div',undefined,'pi-contact-surface');
+        const mirror=node('div',undefined,'pi-contact-mirror');
+        mirror.setAttribute('aria-hidden','true');
+        input.replaceWith(surface);surface.append(mirror,input);
+        input.syncRequiredHighlight=()=>{
+          surface.classList.toggle('pi-contact-highlighted',input.value.includes('*required'));
+          const parts=input.value.split('*required');mirror.replaceChildren();
+          parts.forEach((part,index)=>{mirror.append(document.createTextNode(part));if(index<parts.length-1)mirror.append(node('span','*required'));});
+          mirror.scrollTop=input.scrollTop;
+        };
+        input.addEventListener('scroll',()=>{mirror.scrollTop=input.scrollTop;});
+      }
       if(buyerCountry){
         buyerCountry.onchange=()=>{
           const previous=buyerCountry.dataset.previousCountry||state.document.order.destination||'';

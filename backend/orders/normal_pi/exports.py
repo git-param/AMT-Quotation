@@ -363,7 +363,7 @@ def pdf(doc):
         content=escape(text).replace('\n','<br/>')
         if kind in ('terms','final_term') and RETURN_POLICY_LABEL in text:
             content=content.replace(RETURN_POLICY_LABEL, f'<link href="{RETURN_POLICY_URL}" color="#0563C1">{RETURN_POLICY_LABEL}</link>')
-        if cell.get('party') and cell.get('field')=='delivery.consignee_text':
+        if cell.get('party') and cell.get('field') in ('delivery.consignee_text','delivery.buyer_text'):
             content=content.replace('*required','<font color="#dc2626">*required</font>')
         if kind=='bank_title':content='<u>'+content+'</u>'
         return Paragraph(content,style)
@@ -568,7 +568,7 @@ def xlsx(doc):
                         decimal=Decimal(cell['text'])
                         if len(decimal.as_tuple().digits)<=15:sheet.write_number(row_index,col,float(decimal),fmt)
                         else:sheet.write_string(row_index,col,symbol+' '+cell['text'],fmt)
-                    elif cell.get('party') and cell.get('field')=='delivery.consignee_text':
+                    elif cell.get('party') and cell.get('field') in ('delivery.consignee_text','delivery.buyer_text'):
                         rich_required(sheet,row_index,col,value,fmt,required_format)
                     elif cell['style'] in ('terms','final_term') and RETURN_POLICY_LABEL in value:
                         link_fmt=book.add_format({**style_values,'font_color':'#0563C1','underline':0})

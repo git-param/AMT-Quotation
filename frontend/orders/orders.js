@@ -227,9 +227,15 @@ function formatPartyBlock(party={},address={}){
 }
 function showPartyFields(prefix){
   if(prefix!=='consignee'){
-    el(prefix+'_text').value=window.orderLocations.withGst(el(prefix+'_text').value,'');
-    el(prefix+'_primary').value=el(prefix+'_text').value;
-    if(prefix==='buyer')el('buyerCountry').value=buyerCountryFromText(el('buyer_text').value);
+    if(prefix==='buyer'){
+      el('buyerGstField').hidden=el('destination').value.trim().toUpperCase()!=='INDIA'||el('buyer_same').checked;
+      el('buyerGst').value=window.orderLocations.gstNumber(el('buyer_text').value);
+      el('buyer_primary').value=window.orderLocations.addressOnly(el('buyer_text').value,el('destination').value);
+      el('buyerCountry').value=buyerCountryFromText(el('buyer_text').value)||(el('destination').value.trim().toUpperCase()==='INDIA'?'INDIA':'');
+    }else{
+      el(prefix+'_text').value=window.orderLocations.withGst(el(prefix+'_text').value,'');
+      el(prefix+'_primary').value=el(prefix+'_text').value;
+    }
     return;
   }
   const [primary,secondary]=window.orderLocations.partyParts(el(prefix+'_text').value,el('destination').value);
@@ -256,19 +262,28 @@ function syncConsignee(){for(const prefix of ['buyer','notify'])if(el(prefix+'_s
 for(const prefix of ['consignee','buyer','notify']){
   const changed=()=>{
     el(prefix+'_text').value=prefix==='consignee'?window.orderLocations.joinParty(el(prefix+'_primary').value,el(prefix+'_details').value):el(prefix+'_primary').value;
+    if(prefix==='buyer'){
+      const country=el('buyerCountry').value.trim()||(el('destination').value.trim().toUpperCase()==='INDIA'?'INDIA':'');
+      if(country)el(prefix+'_text').value=window.orderLocations.countryBlock(el(prefix+'_text').value,country);
+      el(prefix+'_text').value=window.orderLocations.withGst(el(prefix+'_text').value,el('buyerGst').value);
+    }
     el(prefix+'_text').oninput();
     if(prefix==='buyer')el('buyerCountry').value=buyerCountryFromText(el('buyer_text').value);
   };
   el(prefix+'_primary').oninput=changed;if(prefix==='consignee')el(prefix+'_details').oninput=changed;
 }
 function refreshConsigneeGst(){
-  el('consigneeGstField').hidden=el('destination').value.trim().toUpperCase()!=='INDIA';
-  el('consigneeGst').value=window.orderLocations.gstNumber(el('consignee_text').value);
+  const india=el('destination').value.trim().toUpperCase()==='INDIA';
+  el('consigneeGstField').hidden=!india||!el('buyer_same').checked;
+  el('buyerGstField').hidden=!india||el('buyer_same').checked;
+  el('consigneeGst').value=window.orderLocations.gstNumber(el('consignee_text').value)||(el('buyer_same').checked?'*required':'');
+  el('buyerGst').value=window.orderLocations.gstNumber(el('buyer_text').value)||(el('buyer_same').checked?'':'*required');
 }
-function setIndiaCurrency(){if(el('destination').value.trim().toUpperCase()==='INDIA'&&el('currency').value!=='INR'){el('currency').value='INR';initialDrafts.currencyChanged();}}
-el('destination').oninput=()=>{setIndiaCurrency();el('consigneeGstField').hidden=el('destination').value.trim().toUpperCase()!=='INDIA';};
+function setIndiaCurrency(){const india=el('destination').value.trim().toUpperCase()==='INDIA';if(india&&el('currency').value!=='INR'){el('currency').value='INR';initialDrafts.currencyChanged();}if(india&&!buyerCountryFromText(el('buyer_text').value)){el('buyerCountry').value='INDIA';}refreshConsigneeGst();}
+el('destination').oninput=()=>{setIndiaCurrency();el('dispatch_method').value=el('destination').value.trim().toUpperCase()==='INDIA'?'Local courier':'DHL/Fedex/Aramex';};
 el('destination').onchange=()=>{
   el('destination').value=el('destination').value.trim().toUpperCase();setIndiaCurrency();
+  el('dispatch_method').value=el('destination').value==='INDIA'?'local courier':'DHL/Fedex/Aramex';
   el('consignee_text').value=window.orderLocations.countryBlock(el('consignee_text').value,el('destination').value);
   showPartyFields('consignee');
   syncConsignee();refreshConsigneeGst();
@@ -277,9 +292,10 @@ el('consigneeGst').oninput=()=>{
   el('consignee_text').value=window.orderLocations.withGst(el('consignee_text').value,el('consigneeGst').value);
   showPartyFields('consignee');syncConsignee();
 };
+el('buyerGst').oninput=()=>{el('buyer_text').value=window.orderLocations.withGst(el('buyer_text').value,el('buyerGst').value);showPartyFields('buyer');updateComposer();};
 for(const prefix of ['buyer','notify']){
   el(prefix+'_text').oninput=()=>{refreshConsigneeGst();updateComposer();};
-  el(prefix+'_same').onchange=()=>{if(el(prefix+'_same').checked)el(prefix+'_text').value=window.orderLocations.addressOnly(el('consignee_text').value,el('destination').value);showPartyFields(prefix);refreshConsigneeGst();openPartyEditor(prefix,!el(prefix+'_same').checked);updateComposer();if(!el(prefix+'_same').checked)el(prefix+'_primary').focus();};
+  el(prefix+'_same').onchange=()=>{if(el(prefix+'_same').checked)el(prefix+'_text').value=window.orderLocations.addressOnly(el('consignee_text').value,el('destination').value);else if(prefix==='buyer'&&el('destination').value.trim().toUpperCase()==='INDIA')el('buyer_text').value=window.orderLocations.withGst(el('buyer_text').value,window.orderLocations.gstNumber(el('consignee_text').value));showPartyFields(prefix);refreshConsigneeGst();openPartyEditor(prefix,!el(prefix+'_same').checked);updateComposer();if(!el(prefix+'_same').checked)el(prefix+'_primary').focus();};
 }
 el('consignee_text').oninput=()=>{syncConsignee();refreshConsigneeGst();};
 const initialDrafts=window.createSkuDraftEditor(el('initialDrafts'),()=>({client_id:Number(clientScope)}),()=>el('currency').value,null,true);
@@ -314,8 +330,8 @@ function updatePiReadiness(){
   el('completeItemDetails').hidden=!current.order.can_edit||!missing.length;
   el('piReadiness').className='pi-readiness'+(dirty||missing.length||empty||legacy?' needs-attention':' is-ready');
   el('readinessTitle').textContent=dirty?'Save your item changes':empty?'Add items to this order':missing.length?`${missing.length} item${missing.length===1?' needs':'s need'} PI details`:legacy?'Review historical quantities':'Item details are complete';
-  el('readinessHint').textContent=dirty?'Save item details below before generating your PI.':empty?'You can add SKU lines, quantities and agreed prices, or generate an invoice using the PI and purchase order numbers.':missing.length?`Optional: complete HSN code and item condition in the highlighted fields (${missing.slice(0,3).map(line=>line.sku).join(', ')}${missing.length>3?' and '+(missing.length-3)+' more':''}).`:legacy?'Historical quantities are available to review below.':'Choose the invoice currency below. Amounts use your saved prices and the configured exchange rates.';
-  el('itemDetailsHint').textContent=dirty?'You have unsaved item details.':current.shared_hsn_code?'HSN code is shared across all SKUs and managed by TLs/admins in Configuration. Review each item condition before saving.':'TLs/admins can set a shared HSN code in Configuration. Only PI number and purchase order number are required for generation.';
+  el('readinessHint').textContent=dirty?'Save item details below before generating your PI.':empty?'Add at least one SKU before generating a PI.':missing.length?`Optional: complete HSN code and item condition in the highlighted fields (${missing.slice(0,3).map(line=>line.sku).join(', ')}${missing.length>3?' and '+(missing.length-3)+' more':''}).`:legacy?'Historical quantities are available to review below.':'Choose the invoice currency below. Amounts use your saved prices and the configured exchange rates.';
+  el('itemDetailsHint').textContent=dirty?'You have unsaved item details.':current.shared_hsn_code?'HSN code is shared across all SKUs and managed by TLs/admins in Configuration. Review each item condition before saving.':'TLs/admins can set a shared HSN code in Configuration. At least one SKU, PI number and purchase order number are required for generation.';
 }
 el('completeItemDetails').onclick=()=>{
   selectOrderTab('items');const first=commercialInputs.flatMap(item=>[item.hsn,item.condition]).find(input=>!input.value.trim());
@@ -369,10 +385,10 @@ async function prepareClient(clientId,delivery=null,version=formVersion) {
   ]){
     let value=delivery?.[key]??(party?.name?formatPartyBlock(party,address):window.orderLocations.addressOnly(consignee,el('destination').value));
     if(value===consignee)value=window.orderLocations.addressOnly(value);
-    el(prefix+'_text').value=value;el(prefix+'_same').checked=value===window.orderLocations.addressOnly(consignee,el('destination').value);
+    el(prefix+'_text').value=value;el(prefix+'_same').checked=prefix==='buyer'&&delivery?.buyer_is_separate===true?false:value===window.orderLocations.addressOnly(consignee,el('destination').value);
   }
   for(const prefix of ['consignee','buyer','notify'])showPartyFields(prefix);
-  if(!delivery)el('destination').value=saved.country||'';
+  if(!delivery){el('destination').value=saved.country||'';el('dispatch_method').value=el('destination').value.trim().toUpperCase()==='INDIA'?'local courier':'DHL/Fedex/Aramex';}
   setIndiaCurrency();refreshConsigneeGst();
   return true;
 }
@@ -412,10 +428,14 @@ el('orderForm').onsubmit=async event=>{
     if(!clientData)throw new Error('Choose a client before saving.');
     el('destination').value=el('destination').value.trim().toUpperCase();setIndiaCurrency();
     el('consignee_text').value=window.orderLocations.countryBlock(el('consignee_text').value,el('destination').value);
-    el('consignee_text').value=window.orderLocations.withGst(el('consignee_text').value,window.orderLocations.gstNumber(el('consignee_text').value));
+    if(el('destination').value==='INDIA'&&!el('buyer_same').checked){
+      const gst=el('buyerGst').value||window.orderLocations.gstNumber(el('consignee_text').value);
+      el('buyer_text').value=window.orderLocations.countryBlock(window.orderLocations.withGst(el('buyer_text').value,gst),el('buyerCountry').value||'INDIA');
+      el('consignee_text').value=window.orderLocations.withGst(el('consignee_text').value,'');
+    }else el('consignee_text').value=window.orderLocations.withGst(el('consignee_text').value,window.orderLocations.gstNumber(el('consignee_text').value));
     syncConsignee();
     const data=Object.fromEntries(headerFields.map(key=>[key,el(key).value]));
-    data.delivery={consignee_text:el('consignee_text').value,buyer_text:el('buyer_text').value,
+    data.delivery={consignee_text:el('consignee_text').value,buyer_text:el('buyer_text').value,buyer_is_separate:!el('buyer_same').checked,
       notify_text:el('notify_text').value};
     if(editing===null){data.client_id=Number(clientScope);data.lines=el('initialDrafts').hidden?[]:initialDrafts.values();}
     const result=await api(editing===null?'/api/orders':`/api/orders/${editing}`,json(editing===null?'POST':'PUT',data));
@@ -597,6 +617,7 @@ const invoicePreview=window.createPiPreview(el('piPreview'),api,json,async resul
 });
 el('piForm').onsubmit=async event=>{
   event.preventDefault();
+  if(!current.lines.length){const error='Add at least one SKU to this order before generating a PI.';el('piError').textContent=error;el('piError').hidden=false;el('piError').focus();message(error,true);return;}
   if(commercialDirty()){updatePiReadiness();el('completeItemDetails').onclick();return;}
   el('piError').hidden=true;el('generatePi').disabled=true;
   try{

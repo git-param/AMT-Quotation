@@ -10,7 +10,7 @@ from backend.client_leads.details import text,phone
 from backend.enquiries.lines import number, serialize
 from backend.orders.company import get_profile
 from backend.orders.parties import text_delivery, parse_block, LABELS
-from backend.orders.locations import country_block, gst_number, with_gst, without_gst, address_only, COPIED_CONTACT, CALLING_CODES
+from backend.orders.locations import country_block, gst_number, with_gst, without_gst, address_only, COPIED_CONTACT, CALLING_CODES, COUNTRIES
 from backend.orders.service import header, order_line
 from backend.common.currencies import CURRENCIES, conversion_rates, configured_rates
 
@@ -117,14 +117,40 @@ def sync_locations(doc):
                 doc['source_state']['order'].get('destination')]
     doc['delivery']['consignee_text'] = re.sub(r'^(\s*)(?:Tel|Telephone|Phone)\s*:', r'\1Tel/Phone:',
         country_block(without_repeated_consignee_name(doc['delivery']['consignee_text']), country, previous), flags=re.I|re.M)
-    number_value=gst_number(doc['delivery']['consignee_text']) if country == 'INDIA' else ''
-    doc['delivery']['consignee_text']=required_consignee_contacts(
-        with_gst(doc['delivery']['consignee_text'],number_value), country)
+    buyer=doc['delivery'].get('buyer_text','')
+    buyer_is_separate=doc['delivery'].get('buyer_is_separate')
+    if buyer_is_separate is None:
+        buyer_lines='\n'.join(line.strip() for line in buyer.splitlines() if line.strip())
+        consignee_lines='\n'.join(line.strip() for line in address_only(doc['delivery']['consignee_text']).splitlines() if line.strip())
+        buyer_is_separate=buyer_lines.casefold()!=consignee_lines.casefold()
+    doc['delivery']['buyer_is_separate']=buyer_is_separate
+    buyer_is_consignee=not buyer_is_separate
+    consignee_gst=gst_number(doc['delivery']['consignee_text']) if country == 'INDIA' else ''
+    buyer_gst=gst_number(buyer) if country == 'INDIA' else ''
+    if country == 'INDIA' and not buyer_is_consignee:
+        if not re.search(r'^\s*Country\s*:',buyer,re.I|re.M) and not any(
+                line.strip().upper() in COUNTRIES for line in buyer.splitlines()[1:]):
+            buyer=country_block(buyer,'INDIA')
+        buyer=with_gst(buyer, buyer_gst or consignee_gst or '*required')
+        doc['delivery']['buyer_text']=buyer
+        doc['delivery']['consignee_text']=with_gst(doc['delivery']['consignee_text'],'')
+        doc['delivery']['consignee_text']=required_consignee_contacts(doc['delivery']['consignee_text'], country)
+        doc['delivery']['consignee_text']=without_gst(doc['delivery']['consignee_text'])
+        doc['delivery']['buyer_text']=required_buyer_gst(doc['delivery']['buyer_text'])
+    else:
+        doc['delivery']['consignee_text']=required_consignee_contacts(
+            with_gst(doc['delivery']['consignee_text'],consignee_gst), country)
     doc['order']['destination'] = country
-    gst = gst_number(doc['delivery']['consignee_text'])
+    gst = gst_number(doc['delivery']['buyer_text'] if country == 'INDIA' and not buyer_is_consignee else doc['delivery']['consignee_text'])
     doc['consignee_gst_number'] = '' if country != 'INDIA' or gst == '*required' else gst
-    for key in ('buyer_text','notify_text'):doc['delivery'][key]=without_gst(doc['delivery'][key])
+    doc['delivery']['notify_text']=without_gst(doc['delivery']['notify_text'])
+    if country!='INDIA':doc['delivery']['buyer_text']=without_gst(doc['delivery']['buyer_text'])
     return doc
+
+
+def required_buyer_gst(value):
+    existing=gst_number(value)
+    return value if existing and '*required' not in existing else with_gst(value,'*required')
 
 
 def prepare(state, user, currency, rate, bulk_description=None):
@@ -174,7 +200,7 @@ def prepare(state, user, currency, rate, bulk_description=None):
     consignee = apply_client_phone_format(consignee, client_phone)
     buyer = destination.get('buyer_text') or party_block(destination.get('buyer'),destination.get('billing_address')) or consignee
     notify = destination.get('notify_text') or party_block(destination.get('notify_party'),destination.get('notify_party',{}).get('address')) or consignee
-    if buyer == consignee:
+    if buyer == consignee and not destination.get('buyer_is_separate'):
         buyer = address_only(buyer)
     if notify == consignee:
         notify = address_only(notify)
@@ -193,7 +219,7 @@ def prepare(state, user, currency, rate, bulk_description=None):
         'pi_format':'bulk' if bulk else 'normal', 'bulk_description':description if bulk else '',
         'date':datetime.now(timezone(timedelta(hours=5,minutes=30))).date().isoformat(),
         'prepared_by':user['username'],'prepared_phone':prepared_phone,'currency':currency,'order':order,
-        'delivery':{'consignee_text':consignee,'buyer_text':buyer,'notify_text':notify,
+        'delivery':{'consignee_text':consignee,'buyer_text':buyer,'buyer_is_separate':destination.get('buyer_is_separate'), 'notify_text':notify,
                     'instructions':destination.get('instructions','')},
         'totals':totals,'source_conversion':deepcopy(totals),'shared_hsn_code':state.get('shared_hsn_code',''),
         'source_state':state,'company':company,'assets':assets,
@@ -245,7 +271,7 @@ def edit(document, edits, *, allow_pi_reference=False):
                 'consignee_text','buyer_text','notify_text','instructions'}:
             raise ValueError('Invalid PI party fields.')
         snapshot,_,_ = text_delivery(edits['delivery'],doc['delivery'],doc['order']['destination'],True)
-        doc['delivery'] = {key:snapshot[key] for key in ('consignee_text','buyer_text','notify_text','instructions')}
+        doc['delivery'] = {key:snapshot[key] for key in ('consignee_text','buyer_text','buyer_is_separate','notify_text','instructions')}
     if 'consignee_gst_number' in edits:
         number_value = text(edits['consignee_gst_number'],200,'consignee GST number')
         doc['delivery']['consignee_text'] = with_gst(doc['delivery']['consignee_text'], number_value)
@@ -386,8 +412,18 @@ def missing_details(doc):
     if not (country or values.get('country')):
         missing.append('Consignee country')
     required = [('phone', 'Tel/Phone'), ('pic', 'PIC'), ('email', 'Email')]
-    if (country or values.get('country', '')).casefold() == 'india':
-        required.insert(0, ('gst_number', 'GST No.'))
+    india = (country or values.get('country', '')).casefold() == 'india'
+    buyer_text=doc.get('delivery',{}).get('buyer_text','')
+    separate_buyer=doc.get('delivery',{}).get('buyer_is_separate')
+    if separate_buyer is None:
+        buyer_lines='\n'.join(line.strip() for line in buyer_text.splitlines() if line.strip())
+        consignee_lines='\n'.join(line.strip() for line in address_only(doc.get('delivery',{}).get('consignee_text','')).splitlines() if line.strip())
+        separate_buyer=buyer_lines.casefold()!=consignee_lines.casefold()
+    if india:
+        gst_source=buyer_text if separate_buyer else doc.get('delivery',{}).get('consignee_text','')
+        gst=gst_number(gst_source)
+        if not gst or '*required' in gst:
+            missing.append(('Buyer' if separate_buyer else 'Consignee')+' GST No.')
     for key, label in required:
         if not values.get(key) or '*required' in values[key] or (key == 'phone' and len(re.sub(r'[^0-9]', '', values[key])) < 7):
             missing.append('Consignee ' + label)
@@ -398,7 +434,7 @@ def validate_pdf_details(doc):
     # Contact/GST omissions are advisory; invoice identity and country still
     # gate exports. Keep missing_details complete for editor warnings.
     missing = [field for field in missing_details(doc)
-               if field not in ('Consignee GST No.', 'Consignee Tel/Phone', 'Consignee PIC', 'Consignee Email')]
+               if field not in ('Consignee GST No.', 'Buyer GST No.', 'Consignee Tel/Phone', 'Consignee PIC', 'Consignee Email')]
     if missing:
         raise PiDetailsRequired(missing)
     # A calling code alone is an unfinished phone value. Treat it as missing
@@ -413,6 +449,8 @@ def validate_pdf_details(doc):
 
 
 def validate_ready(doc):
+    if 'totals' in doc and not (doc.get('totals',{}).get('lines') or []):
+        raise ValueError('Add at least one SKU to this order before generating a PI.')
     validate_pdf_details(doc)
     if doc.get('pi_format') == 'bulk':
         if not text(doc.get('bulk_description',''),2000,'first-page description'):

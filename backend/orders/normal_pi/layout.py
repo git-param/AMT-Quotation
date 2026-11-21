@@ -70,7 +70,8 @@ def layout(doc):
         if path in ('delivery.buyer_text','delivery.notify_text'):
             normalize=lambda text:'\n'.join(line.strip() for line in text.splitlines() if line.strip())
             consignee=normalize(address_only(doc['delivery']['consignee_text']))
-            if (consignee and normalize(value)==consignee) or value.strip()=='(Same as consignee)':
+            separate=doc.get('delivery',{}).get('buyer_is_separate') if path=='delivery.buyer_text' else False
+            if not separate and ((consignee and normalize(value)==consignee) or value.strip()=='(Same as consignee)'):
                 value='(Same as consignee)'
         if path=='delivery.buyer_text' and value!='(Same as consignee)':
             country_match=re.search(r'^\s*Country\s*:\s*(.+?)\s*$',value,re.I|re.M)

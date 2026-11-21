@@ -396,6 +396,16 @@ def _user_phone(data):
     return code, number
 
 
+def _user_email(data):
+    """Accept an optional email; the database enforces uniqueness across users."""
+    if 'email' not in data:
+        return None
+    email = data.get('email', '')
+    if not isinstance(email, str) or len(email.strip()) > 254 or (email.strip() and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email.strip())):
+        raise ValueError('Enter a valid email address.')
+    return email.strip()
+
+
 @bp.route('/api/manager/users')
 @permission_required('users.manage')
 def api_manager_users():
@@ -405,7 +415,7 @@ def api_manager_users():
         actor = get_current_user()
         scope = managed_user_ids(connection, actor)
         rows = connection.execute(
-            'SELECT id, username, department, phone_country_code, phone_number, role, is_active, created_at, '
+            'SELECT id, username, email, profile_photo, department, phone_country_code, phone_number, role, is_active, created_at, '
             'supervisor_user_id '
             'FROM users ORDER BY id'
         ).fetchall()
@@ -443,6 +453,7 @@ def api_manager_add_user():
         return jsonify(error='Department must be 100 characters or fewer'), 400
     try:
         phone_code, phone_number = _user_phone(data)
+        email = _user_email(data)
     except ValueError as error:
         return jsonify(error=str(error)), 400
     connection = get_db()
@@ -460,15 +471,17 @@ def api_manager_add_user():
                 return jsonify(error='Choose a department from Configuration'), 400
             department = configured['name']
             supervisor = actor['id'] if actor['role'] == 'manager' else None
+            if email and connection.execute('SELECT 1 FROM users WHERE email=? COLLATE NOCASE AND trim(email)<>\'\'', (email,)).fetchone():
+                return jsonify(error='That email address is already in use.'), 409
             connection.execute(
-                'INSERT INTO users (username, password_hash, role, department, '
-                'phone_country_code, phone_number, supervisor_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                'INSERT INTO users (username, password_hash, role, department, email, '
+                'phone_country_code, phone_number, supervisor_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 (username, generate_password_hash(password), role, department,
-                 phone_code or '', phone_number or '', supervisor),
+                 email or '', phone_code or '', phone_number or '', supervisor),
             )
         return jsonify(ok=True)
-    except sqlite3.IntegrityError:
-        return jsonify(error='Username already exists'), 409
+    except sqlite3.IntegrityError as error:
+        return jsonify(error='That email address is already in use.' if 'EMAIL' in str(error).upper() else 'Username already exists'), 409
     finally:
         connection.close()
 
@@ -653,6 +666,7 @@ def edit_user(uid):
         return jsonify(error='Invalid supervisor ID'), 400
     try:
         phone_code, phone_number = _user_phone(data)
+        email = _user_email(data)
     except ValueError as error:
         return jsonify(error=str(error)), 400
     connection = get_db()
@@ -666,6 +680,8 @@ def edit_user(uid):
         ).fetchone()
         if not target:
             return jsonify(error='User not found'), 404
+        if email and connection.execute('SELECT 1 FROM users WHERE email=? COLLATE NOCASE AND id<>? AND trim(email)<>\'\'', (email, uid)).fetchone():
+            return jsonify(error='That email address is already in use.'), 409
         configured = connection.execute(
             'SELECT name FROM departments WHERE name = ?', (department.strip(),)
         ).fetchone()
@@ -711,9 +727,10 @@ def edit_user(uid):
         connection.execute(
             'UPDATE users SET username = ?, department = ?, role = ?, '
             'is_active = ?, supervisor_user_id = ?, '
+            'email = COALESCE(?, email), '
             'phone_country_code = COALESCE(?, phone_country_code), '
             'phone_number = COALESCE(?, phone_number) WHERE id = ?',
-            (username.strip(), department.strip(), role, active, supervisor,
+            (username.strip(), department.strip(), role, active, supervisor, email,
              phone_code, phone_number, uid),
         )
         if not active:
@@ -723,7 +740,7 @@ def edit_user(uid):
             session['username'] = username.strip()
         return jsonify(ok=True)
     except sqlite3.IntegrityError:
-        return jsonify(error='Username already exists'), 409
+        return jsonify(error='Username or email already exists.'), 409
     finally:
         connection.rollback()
         connection.close()

@@ -64,6 +64,9 @@
   }
   document.body.classList.add('has-sidebar');document.body.prepend(sidebar);
   const toggle=document.createElement('button');toggle.type='button';toggle.className='sidebar-toggle';toggle.textContent='Menu';toggle.setAttribute('aria-label','Open navigation');toggle.setAttribute('aria-controls',sidebar.id);toggle.setAttribute('aria-expanded','false');header.prepend(toggle);
+  // Keep profile access visible in the page header on every module.
+  const profile=document.createElement('a');profile.href='/profile';profile.className='profile-shortcut';profile.setAttribute('aria-label','Open your profile');profile.title='Your profile';profile.textContent='👤';
+  (header.querySelector('.hdr-right,.hdr-nav')||header).append(profile);
   const backdrop=document.createElement('button');backdrop.type='button';backdrop.className='sidebar-backdrop';backdrop.setAttribute('aria-label','Close navigation');backdrop.tabIndex=-1;document.body.append(backdrop);
   const mobile=window.matchMedia('(max-width:900px)');
   function setOpen(open){
@@ -83,4 +86,5 @@
       item.row.hidden=!roleAllowed||!(user.permissions||[]).includes(item.permission);
     }
   }).catch(()=>{});
+  fetch('/api/profile').then(async response=>{if(!response.ok)return;const user=await response.json();if(user.profile_photo){const image=document.createElement('img');image.src=user.profile_photo;image.alt='';profile.replaceChildren(image);}else profile.textContent=(user.username||'U').trim().charAt(0).toUpperCase();}).catch(()=>{});
 })();

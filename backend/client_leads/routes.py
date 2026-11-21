@@ -18,6 +18,17 @@ from backend.database import get_db
 bp = Blueprint('client_leads', __name__)
 
 
+def duplicate_message(duplicate):
+    reasons = duplicate.get('match_reason', [])
+    if reasons == ['email']:
+        return 'A client with this email already exists. Open that client instead.'
+    if reasons == ['phone']:
+        return 'A client with this phone number already exists. Open that client instead.'
+    if 'email' in reasons and 'phone' in reasons:
+        return 'A client with this email and phone number already exists. Open that client instead.'
+    return 'A similar client already exists. Open that client instead.'
+
+
 @bp.route('/api/leads/suggestions')
 @authenticated_required
 def client_suggestions():
@@ -210,7 +221,7 @@ def create_lead():
         duplicate = duplicate_exists(connection, values, user['id'])
         if duplicate:
             return jsonify(
-                error='A similar client already exists. Open that client instead.',
+                error=duplicate_message(duplicate),
                 client=duplicate,
             ), 409
         columns = ', '.join(values)
@@ -260,7 +271,7 @@ def update_lead(lead_id):
             connection, values, visible[0]['created_by'], lead_id)
         if duplicate:
             return jsonify(
-                error='A similar client already exists. Open that client instead.',
+                error=duplicate_message(duplicate),
                 client=duplicate,
             ), 409
         predicate, parameters = edit_scope(user)

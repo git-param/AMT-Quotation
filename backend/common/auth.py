@@ -137,7 +137,8 @@ def permission_required(permission, *, allow_api_key=False):
                 return redirect('/login')
             if (user['role'] == 'user'
                     and permission != 'quotation.use'
-                    and request.path not in ('/api/me', '/api/change-password')):
+                    and request.path not in ('/api/me', '/api/change-password',
+                                             '/profile', '/api/profile')):
                 if request.path.startswith('/api/'):
                     return jsonify(error='This account can access only the Quotation Tool.'), 403
                 return (

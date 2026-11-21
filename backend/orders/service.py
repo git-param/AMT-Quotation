@@ -142,14 +142,14 @@ def delivery(connection, client, data, old=None, draft=False, destination=''):
     """Copy a selected saved address or accept a private order address."""
     fields = {'billing_address', 'shipping_address', 'consignee', 'buyer',
               'notify_party', 'instructions', 'saved_address_id',
-              'saved_address_kind', *TEXT_FIELDS}
+              'saved_address_kind', 'buyer_is_separate', *TEXT_FIELDS}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError('Invalid delivery fields.')
     old = old or {}
     if any(key in data for key in TEXT_FIELDS) or (
             any(key in old for key in TEXT_FIELDS)
             and not set(data) - {'instructions'}):
-        if set(data) - {*TEXT_FIELDS, 'instructions'}:
+        if set(data) - {*TEXT_FIELDS, 'instructions', 'buyer_is_separate'}:
             raise ValueError('Use party text blocks or structured delivery fields, not both.')
         return text_delivery(data, old, destination, draft)
     saved_id = data.get('saved_address_id', old.get('saved_address_id'))

@@ -177,6 +177,7 @@
               <label for="newPassword">Password</label>
               <input type="password" id="newPassword" placeholder="min 12 characters" minlength="12" maxlength="128">
             </div>
+            <div class="form-field"><label for="newEmail">Email <span class="optional-label">(optional)</span></label><input type="email" id="newEmail" maxlength="254" autocomplete="email"></div>
             <div class="form-field">
               <label for="newDepartment">Department <span class="required-mark" aria-label="required">*</span></label>
               <select id="newDepartment" required><option value="">Choose department</option></select>
@@ -264,6 +265,7 @@
   <form id="editUserForm" hidden>
     <div class="user-edit-grid">
       <div class="form-field"><label for="editUsername">Name / username</label><input id="editUsername" maxlength="40" required></div>
+      <div class="form-field"><label for="editEmail">Email</label><input id="editEmail" type="email" maxlength="254" autocomplete="email"></div>
       <div class="form-field"><label for="editDepartment">Department</label><select id="editDepartment" required></select><small>Add departments in <a href="/configuration">Configuration</a>.</small></div>
       <div class="form-field"><label for="editRole">Role</label><select id="editRole"></select></div>
       <div class="form-field"><label for="editStatus">Status</label><select id="editStatus"><option value="1">Active</option><option value="0">Inactive</option></select></div>
