@@ -191,8 +191,8 @@
                         <p id="discountLimitHint" class="discount-limit-notice" role="status" aria-live="polite"></p>
                         <p id="discountHint" class="discount-hint">Percentage applies to each selected SKU line, before shipping and GST.</p>
                         <fieldset id="discountSkus" hidden><legend id="discountSkuLegend">Choose items</legend><p id="discountSelectionCount" class="discount-selection-count" role="status"></p><div id="discountSkuChoices"></div></fieldset>
-                        <label class="discount-visibility"><input id="discountShow" type="checkbox"><span><strong>Show discount in the PI</strong><small>Discounted prices apply even when discount details are hidden.</small></span></label>
-                        <label class="discount-visibility"><input id="discountRoundToTen" type="checkbox"><span><strong>Round final prices for all SKUs to the nearest 10</strong><small>Rounds each final unit price to the nearest 10. Off by default.</small></span></label>
+                        <label class="discount-visibility"><input id="discountShow" type="checkbox" role="switch"><span><strong>Show discount in the PI</strong><small>Discounted prices apply even when discount details are hidden.</small></span></label>
+                        <label class="discount-visibility"><input id="discountRoundToTen" type="checkbox" role="switch"><span><strong>Round final prices for all SKUs to the nearest 10</strong><small>Rounds each final unit price to the nearest 10. Off by default.</small></span></label>
                         <p id="discountError" class="error" role="alert" hidden></p>
                         <div class="discount-actions"><button id="removeDiscount" class="btn-sm btn-del" type="button">Remove discount</button><div><button id="cancelDiscount" class="btn-sm" type="button">Cancel</button><button id="applyDiscount" class="btn-sm btn-add" type="submit">Apply discount</button></div></div>
                     </form>

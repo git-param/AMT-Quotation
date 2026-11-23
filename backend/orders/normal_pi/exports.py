@@ -17,29 +17,13 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, Image, LongTable, KeepInFrame, Flowable
+from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, Image, LongTable, Flowable
 
 from backend.orders.normal_pi.layout import layout,terms
 from backend.orders.company_profile import COMPANY_PI_PROFILE
 from backend.orders.terms_config import RETURN_POLICY_LABEL, RETURN_POLICY_URL
 
 _font_lock = Lock()
-
-
-class FullWidthKeepInFrame(KeepInFrame):
-    """Fit a short invoice vertically without pulling its outer rule inward."""
-
-    def drawOn(self, canv, x, y, _sW=0):
-        scale = getattr(self, '_scale', 1.0)
-        if scale == 1.0:
-            return super().drawOn(canv, x, y, _sW=_sW)
-        canv.saveState()
-        try:
-            canv.translate(x, y)
-            canv.scale(1.0, 1.0 / scale)
-            super(KeepInFrame, self).drawOn(canv, 0, 0, _sW=_sW, scale=scale)
-        finally:
-            canv.restoreState()
 
 
 def inr_font(bold=False):
@@ -83,9 +67,13 @@ def merge_delivery_terms_export(model):
             term['text']=' '.join((term_text.strip(),country)) if term.get('value')=='EXW' else ' '.join((term_text.strip(),destination['text'].strip()))
             term['display_text']=term['text']
             term['span']+=destination['span']
-            term.pop('field',None)
-            term.pop('label',None)
-            term.pop('value',None)
+            # The merged cell now reaches the right edge of the PI table.
+            # Clear the intermediate cell's open edge so PDF and Excel both
+            # draw the outer border for this row.
+            term['open_right']=False
+            term['field']=None
+            term['label']=''
+            term['value']=None
             row.remove(destination)
     return model
 
@@ -190,8 +178,8 @@ def office_address_font():
 
 
 def office_address_pdf(addresses, usable):
-    style = ParagraphStyle('office_address', fontName=office_address_font(), fontSize=7.5,
-                           leading=8.1, alignment=1, textColor=colors.HexColor('#171717'),
+    style = ParagraphStyle('office_address', fontName=office_address_font(), fontSize=8.5,
+                           leading=9.5, alignment=1, textColor=colors.HexColor('#171717'),
                            wordWrap='CJK')
     cells = [[OfficeLocationPin(), Spacer(1, 6.75), Paragraph(escape(address).replace('\n', '<br/>'), style), Spacer(1, 0)]
              for address in (addresses or [])[:3]]
@@ -355,21 +343,16 @@ def pdf(doc):
         header.drawOn(canvas,margin,height-margin-header.drawHeight)
         canvas.restoreState()
     bottom=margin
-    document=BaseDocTemplate(output,pagesize=A4,
-        title='Proforma Invoice '+doc['reference'],author=doc['company']['seller'][0])
     def frame(top,name):
         return Frame(margin,bottom,usable,top-bottom,id=name,
                      leftPadding=0,rightPadding=0,topPadding=0,bottomPadding=0)
-    document.addPageTemplates([
-        PageTemplate(id='First',frames=frame(height-margin-header_height-2,'first'),onPage=first_page,autoNextPageTemplate='Later'),
-        PageTemplate(id='Later',frames=frame(height-margin,'later'))])
     story=[]
     item_table=None
     symbol=currency_symbol(doc['currency'])
     def paragraph(cell,available_width):
         kind=cell['style'];text=cell.get('display_text',cell['text'])
         is_bold=kind in ('bold','head','bank_title','warning','final_term','title','bold_amount')
-        size=14 if kind=='title' else 7 if kind in ('terms','final_term') else 8
+        size=12 if kind=='title' else 7 if kind in ('terms','final_term') else 8
         alignment=1 if cell.get('center') or cell.get('free') or 'amount' in kind or kind in ('title','head','center') else 0
         style=ParagraphStyle('cell',fontName=bold if is_bold else regular,fontSize=size,
             leading=size+2,alignment=alignment,textColor=colors.red if kind=='warning' else colors.black)
@@ -425,8 +408,8 @@ def pdf(doc):
                 _,h=content.wrap(sum(columns[col:col+span])-6,10000)
                 min_height=max(min_height,h+3)
                 if cell.get('header_metadata'):min_height=max(min_height,h+3)
-            if section['name']=='parties' and index==1:min_height=max(min_height,30)
-            if section['name']=='parties' and index==3:min_height=max(min_height,30)
+            if section['name']=='parties' and index==1:min_height=max(min_height,24)
+            if section['name']=='parties' and index==3:min_height=max(min_height,24)
             if section['name']=='items' and index>0:
                 single_sku=len(doc['totals']['lines'])==1
                 min_height=max(min_height,(22 if index==1 else 63 if index==2 else 19) if single_sku else 19)
@@ -449,7 +432,7 @@ def pdf(doc):
     footer_rows=[[image('payment_options.jpg',usable*.43),image('signature.png',usable*.43)]]
     if model['shipping_notice']:
         footer_rows.append([Paragraph(escape(model['shipping_notice']),ParagraphStyle(
-            'shipping_notice',fontName=bold,fontSize=10,leading=13,
+            'shipping_notice',fontName=bold,fontSize=8,leading=10,
             textColor=colors.red)),''])
     footer_block=Table(footer_rows,colWidths=[usable*.5]*2,splitByRow=0,hAlign='LEFT')
     footer_block.setStyle(TableStyle([
@@ -489,13 +472,15 @@ def pdf(doc):
                 repeatRows=1,splitInRow=1,hAlign='LEFT')
             table.setStyle(table_style)
             story[table_index]=table
-    if item_table:
-        first_frame_height=height-2*margin-header_height-2
-        used_height=sum(flowable.wrap(usable,first_frame_height)[1] for flowable in story)
-        # Keep ordinary one-to-four item invoices together; retain pagination
-        # for unusually large text rather than making it unreadably small.
-        if first_frame_height-8 < used_height <= first_frame_height*1.4:
-            story=[FullWidthKeepInFrame(usable,first_frame_height-4,story,mode='shrink',hAlign='LEFT',vAlign='TOP')]
+    # Preserve the intended single-page invoice and increase its physical page
+    # height when needed instead of shrinking typography or splitting content.
+    content_height=sum(flowable.wrap(usable,1000000)[1] for flowable in story)
+    height=max(A4[1],content_height+2*margin+header_height+8)
+    document=BaseDocTemplate(output,pagesize=(width,height),
+        title='Proforma Invoice '+doc['reference'],author=doc['company']['seller'][0])
+    document.addPageTemplates([
+        PageTemplate(id='First',frames=frame(height-margin-header_height-2,'first'),onPage=first_page,autoNextPageTemplate='Later'),
+        PageTemplate(id='Later',frames=frame(height-margin,'later'))])
     document.build(story)
     return output.getvalue()
 
@@ -504,13 +489,13 @@ def xlsx(doc):
     output=BytesIO();book=xlsxwriter.Workbook(output,{'in_memory':True,'strings_to_formulas':False,'strings_to_urls':False})
     sheet=book.add_worksheet('Proforma Invoice');sheet.hide_gridlines(2)
     sheet.ignore_errors({'number_stored_as_text':'A1:K1048576'})
-    sheet.set_paper(9);sheet.set_portrait();sheet.fit_to_pages(1,1 if len(doc['totals']['lines'])<=4 else 0);sheet.set_margins(.47,.47,.47,.47)
+    sheet.set_paper(9);sheet.set_portrait();sheet.set_margins(.47,.47,.47,.47)
     model=merge_delivery_terms_export(merge_export_words(layout(doc)))
     for index,width in enumerate(model['widths']):sheet.set_column(index,index,width)
     formats={};format_values={}
     symbol=currency_symbol(doc['currency'])
     for kind in ('','bold','head','bank_title','warning','final_term','title','center','amount','bold_amount','terms','date_label'):
-        values={'font_name':'Cambria','font_size':20 if kind=='title' else 10 if kind in ('terms','final_term') else 12,
+        values={'font_name':'Times New Roman','font_size':16 if kind=='title' else 9 if kind in ('terms','final_term') else 11,
             'font_color':'#FF0000' if kind=='warning' else '#000000','text_wrap':True,'valign':'top',
             'left':1,'right':1,'top':0,'bottom':0,'border_color':'#000000',
             'bold':kind in ('bold','head','bank_title','warning','final_term','title','bold_amount')}
@@ -582,7 +567,8 @@ def xlsx(doc):
                     quantity=(cell.get('field') or '').endswith('.quantity')
                     if quantity:
                         fmt=book.add_format({**format_values[cell['style']],'num_format':'0 "'+cell.get('uom','PCs')+'"','top':(2 if section['name']=='header' and index==0 else 1) if top else 0,'bottom':1 if bottom else 0,'left':left,'right':right})
-                    number=(cell.get('numeric') or cell['field'] in ('shipping_charges','bank_charges') or quantity or (cell['field'] or '').endswith('.unit_price')) and chunk_index==0 and not cell.get('free')
+                    field=cell.get('field') or ''
+                    number=(cell.get('numeric') or field in ('shipping_charges','bank_charges') or quantity or field.endswith('.unit_price')) and chunk_index==0 and not cell.get('free')
                     if cell['span']>1:sheet.merge_range(row_index,col,row_index,end,'',fmt)
                     if number:
                         decimal=Decimal(cell['text'])
@@ -597,10 +583,10 @@ def xlsx(doc):
                     else:sheet.write_string(row_index,col,value,fmt)
                     if chunk_index==0 and (cell.get('calculated') in ('goods_total','subtotal','tax','grand_total') or (cell.get('calculated') or '').endswith('.line_total')):
                         formula_cells.append((row_index,col,fmt,cell['calculated'],cell['text']))
-                    height=max(height,len(lines)*(13 if cell['style'] in ('terms','final_term') else 16)+3)
+                    height=max(height,len(lines)*(14 if cell['style'] in ('terms','final_term') else 16)+3)
                     if cell.get('header_metadata'):height=max(height,len(lines)*16+2)
-                if section['name']=='parties' and index==1:height=max(height,45)
-                if section['name']=='parties' and index==3:height=max(height,40)
+                if section['name']=='parties' and index==1:height=max(height,36)
+                if section['name']=='parties' and index==3:height=max(height,32)
                 if section['name']=='items' and index>0:
                     height=max(height,(22 if index==1 else 63 if index==2 else 18) if len(doc['totals']['lines'])==1 else 36 if len(doc['totals']['lines'])<=4 else 18)
                 if section['name']=='title':height=max(height,32)
@@ -616,7 +602,7 @@ def xlsx(doc):
         for col in range(11):sheet.write_blank(row,col,None,left if col==0 else right if col==10 else edge)
     row_index=footer_start+4
     if model['shipping_notice']:
-        notice_format=book.add_format({'font_name':'Cambria','font_size':10,'bold':True,
+        notice_format=book.add_format({'font_name':'Times New Roman','font_size':9,'bold':True,
             'font_color':'#FF0000','bg_color':'#FFFF00','text_wrap':True,'valign':'vcenter',
             'left':2,'right':2,'top':1,'bottom':2,'border_color':'#000000'})
         sheet.merge_range(row_index,0,row_index,10,model['shipping_notice'],notice_format);sheet.set_row(row_index,36);row_index+=1
@@ -624,7 +610,7 @@ def xlsx(doc):
     row_height=office_address_image(address_row)
     for offset in range(5):sheet.set_row(address_row+offset,row_height)
     row_index=address_row+5
-    legal_format=book.add_format({'font_name':'Cambria','font_size':8,'align':'center','valign':'vcenter','text_wrap':True})
+    legal_format=book.add_format({'font_name':'Times New Roman','font_size':8,'align':'center','valign':'vcenter','text_wrap':True})
     sheet.merge_range(row_index,0,row_index,10,model['legal_notice'],legal_format)
     sheet.set_row(row_index,28)
     sheet.print_area(0,0,row_index,10);sheet.set_footer('&CPage &P of &N')

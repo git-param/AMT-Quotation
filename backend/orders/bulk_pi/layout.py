@@ -3,7 +3,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from backend.orders.normal_pi.layout import WIDTHS, layout as normal_layout, terms, display_uom
-from backend.orders.invoices import amount_words
+from backend.orders.invoices import amount_words, money
 
 # Original Annexure-1 workbook columns B:G.
 ANNEXURE_WIDTHS = [8.5703125, 53, 14, 14.140625, 15, 16.140625]
@@ -17,6 +17,16 @@ def quantity_summary(doc):
         unit = display_uom(line.get('uom') or 'PCs')
         units[unit] = units.get(unit, Decimal('0')) + Decimal(line['quantity'])
     return '; '.join(f'{value:g}{unit}' for unit, value in units.items())
+
+
+def annexure_tax(doc):
+    totals=doc['totals']
+    return money(Decimal(totals['subtotal'])*Decimal(totals['tax_rate']))
+
+
+def annexure_total(doc):
+    totals=doc['totals']
+    return money(Decimal(totals['subtotal'])+Decimal(totals.get('bank_charges','0'))+annexure_tax(doc))
 
 
 def layout(doc):
@@ -57,7 +67,7 @@ def layout(doc):
 
 def annexure_words(doc):
     # The words sit beside the annexure's grand total.
-    words = amount_words(Decimal(doc['totals']['grand_total']), doc['currency'])
+    words = amount_words(annexure_total(doc), doc['currency'])
     words = words.removesuffix(' Only').replace(' US Dollars', ' dollars').lower()
     return doc['currency']+' '+words[:1].upper()+words[1:]+' Only'
 
@@ -78,7 +88,7 @@ def annexure_section(doc):
         rows.append([
             cell(0, index+1, 'center'),
             cell(1, line['description'], field=prefix+'description', value=line['description'], multiline=True),
-            cell(2, line['item_condition'], field=prefix+'item_condition', value=line['item_condition']),
+            cell(2, line['item_condition'], 'center', field=prefix+'item_condition', value=line['item_condition']),
             cell(3, line['quantity'], 'center', field=prefix+'quantity', value=line['quantity'], type='number', uom=display_uom(line.get('uom') or 'PCs')),
             cell(4, line['unit_price'], 'amount', field=prefix+'unit_price', value=line['unit_price'], type='number', accounting=True),
             cell(5, line['line_total'], 'amount', field=prefix+'line_total', value=line['line_total'], type='number',
@@ -104,16 +114,10 @@ def annexure_section(doc):
         discount_row[5] = cell(5, '-'+totals['summary_discount'], 'amount', accounting=True)
         rows.append(discount_row)
         heights.append(14.1)
-    if Decimal(totals['shipping']):
-        shipping_row = blanks()
-        shipping_row[4] = cell(4, 'Shipping charge')
-        shipping_row[5] = cell(5, totals['shipping'], 'amount', accounting=True, calculated='shipping')
-        rows.append(shipping_row)
-        heights.append(14.1)
     subtotal = blanks()
     subtotal[2] = cell(2, 'Total', 'bold_center')
     subtotal[3] = cell(3, quantity_summary(doc), 'bold_center', field='annexure_quantity', value=quantity_summary(doc), aria='Total quantity', calculated='annexure_quantity', auto_quantity=True)
-    subtotal[4] = cell(4, 'Subtotal')
+    subtotal[4] = cell(4, 'Subtotal', 'center')
     subtotal[5] = cell(5, totals['subtotal'], 'amount', accounting=True, calculated='subtotal')
     rows.append(subtotal)
     heights.append(14.1)
@@ -123,10 +127,10 @@ def annexure_section(doc):
         bank_row[5] = cell(5, totals['bank_charges'], 'amount', accounting=True, calculated='bank_charges')
         rows.append(bank_row)
         heights.append(14.1)
-    if Decimal(totals['tax']):
+    if Decimal(totals['tax_rate']):
         tax_row = blanks()
         tax_row[4] = cell(4, f'GST {Decimal(totals["tax_rate"])*100:g}%', 'bold')
-        tax_row[5] = cell(5, totals['tax'], 'amount', accounting=True, calculated='tax')
+        tax_row[5] = cell(5, format(annexure_tax(doc),'.2f'), 'amount', accounting=True, calculated='annexure_tax')
         rows.append(tax_row)
         heights.append(14.1)
     summary_row = len(rows)
@@ -135,7 +139,7 @@ def annexure_section(doc):
                  cell(2),
                  cell(3),
                  cell(4, 'Total ('+doc['currency']+')', 'bold_center'),
-                 cell(5, totals['grand_total'], 'bold_amount', accounting=True, calculated='grand_total')])
+                 cell(5, format(annexure_total(doc),'.2f'), 'bold_amount', accounting=True, calculated='annexure_total')])
     heights.append(40.9)
     for total_cell in rows[-1]:
         total_cell.update(total_cell=True)

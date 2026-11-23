@@ -374,9 +374,11 @@ def calculate_preview(order_id,preview_id):
         doc=recalculate(json.loads(row['document_json']),request.get_json(silent=True))
         totals=doc['totals']
         if doc.get('pi_format')=='bulk':
-            from backend.orders.bulk_pi.layout import annexure_words, quantity_summary
+            from backend.orders.bulk_pi.layout import annexure_tax, annexure_total, annexure_words, quantity_summary
             totals={**totals,'annexure_amount_in_words':annexure_words(doc),
-                    'annexure_quantity':quantity_summary(doc)}
+                    'annexure_quantity':quantity_summary(doc),
+                    'annexure_tax':format(annexure_tax(doc),'.2f'),
+                    'annexure_total':format(annexure_total(doc),'.2f')}
         return jsonify(totals=totals)
     except ValueError as error:return validation_error(error)
     finally:connection.close()

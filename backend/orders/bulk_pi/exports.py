@@ -18,7 +18,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, Image, LongTable, PageBreak, NextPageTemplate
 
-from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, FullWidthKeepInFrame, legal_notice_pdf, merge_export_words, merge_delivery_terms_export
+from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, legal_notice_pdf, merge_export_words, merge_delivery_terms_export
 from backend.orders.bulk_pi.layout import layout, terms, quantity_summary, annexure_section, ANNEXURE_WIDTHS, annexure_words, WIDTHS
 from backend.orders.terms_config import RETURN_POLICY_LABEL, RETURN_POLICY_URL
 
@@ -67,15 +67,9 @@ def pdf(doc):
                     notice.drawOn(self,margin,margin)
                 super().showPage()
             super().save()
-    document=BaseDocTemplate(output,pagesize=A4,
-        title='Proforma Invoice '+doc['reference'],author=doc['company']['seller'][0])
     def frame(top,name):
         return Frame(margin,bottom,usable,top-bottom,id=name,
                      leftPadding=0,rightPadding=0,topPadding=0,bottomPadding=0)
-    document.addPageTemplates([
-        PageTemplate(id='First',frames=frame(height-margin-header_height-2,'first'),onPage=first_page,autoNextPageTemplate='Later'),
-        PageTemplate(id='Later',frames=frame(height-margin,'later')),
-        PageTemplate(id='Annexure',frames=frame(height-margin-header_height-2,'annexure'),onPage=first_page)])
     story=[]
     symbol=currency_symbol(doc['currency'])
     annexure_scale=usable/(sum(w*7+5 for w in ANNEXURE_WIDTHS)*.75)
@@ -90,7 +84,7 @@ def pdf(doc):
     def paragraph(cell,available_width):
         kind=cell['style'];text=cell.get('display_text',cell['text'])
         is_bold=kind in ('bold','head','bank_title','warning','final_term','title','bold_amount','bold_center','annexure_title')
-        size=14 if kind=='title' else 7 if kind in ('terms','final_term') else 8
+        size=12 if kind=='title' else 7 if kind in ('terms','final_term') else 8
         alignment=1 if cell.get('center') or cell.get('free') or cell.get('total_cell') or 'amount' in kind or cell.get('accounting') or kind in ('title','head','center','bold_center','annexure_title') else 0
         face=bold if is_bold else regular
         if cell.get('annexure'):
@@ -98,8 +92,6 @@ def pdf(doc):
             size=12*annexure_scale
             if kind=='annexure_title':face=bold
         if cell.get('total_cell'):alignment=1
-        if cell.get('nowrap'):
-            size=min(size,available_width/max(pdfmetrics.stringWidth(line,face,1) for line in text.splitlines()))
         style=ParagraphStyle('cell',fontName=face,fontSize=size,
             leading=size+2,alignment=alignment,textColor=colors.red if kind=='warning' else colors.black)
         if cell.get('accounting') and not cell.get('total_cell'):
@@ -144,7 +136,7 @@ def pdf(doc):
                     parts.append(part)
                 chunks.append(parts)
             for index in range(max(map(len,chunks))):
-                result.append([{**cell,'_paragraph':parts[index] if index<len(parts) else Paragraph('',ParagraphStyle('blank',fontName=regular,fontSize=8))}
+                result.append([{**cell,'_paragraph':parts[index] if index<len(parts) else Paragraph('',ParagraphStyle('blank',fontName=regular,fontSize=10))}
                     for cell,parts in zip(row,chunks)])
         return result
     def append_sections(sections):
@@ -174,8 +166,8 @@ def pdf(doc):
                     _,h=content.wrap(sum(section_columns[col:col+span])-6,10000)
                     min_height=max(min_height,h+3)
                     if cell.get('header_metadata'):min_height=max(min_height,h+3)
-                if section['name']=='parties' and index==1:min_height=max(min_height,30)
-                if section['name']=='parties' and index==3:min_height=max(min_height,30)
+                if section['name']=='parties' and index==1:min_height=max(min_height,24)
+                if section['name']=='parties' and index==3:min_height=max(min_height,24)
                 if section['name']=='items' and index>0:
                     min_height=max(min_height,85 if len(section['rows'])==2 else 19)
                     if len(section['rows'])==2:commands.append(('VALIGN',(0,index),(-1,index),'MIDDLE'))
@@ -203,7 +195,7 @@ def pdf(doc):
     footer_rows=[[image('payment_options.jpg',usable*.43),image('signature.png',usable*.43)]]
     if model['shipping_notice']:
         footer_rows.append([Paragraph(escape(model['shipping_notice']),ParagraphStyle(
-            'shipping_notice',fontName=bold,fontSize=10,leading=13,
+            'shipping_notice',fontName=bold,fontSize=8,leading=10,
             textColor=colors.red)),''])
     footer_block=Table(footer_rows,colWidths=[usable*.5]*2,splitByRow=0,hAlign='LEFT')
     footer_block.setStyle(TableStyle([
@@ -223,10 +215,6 @@ def pdf(doc):
     story.append(Spacer(1, 6))
     story.append(office_address_pdf(model['office_addresses'], usable))
     story.append(Spacer(1, 8))
-    first_frame_height=height-2*margin-header_height-18
-    cover_height=sum(flowable.wrap(usable,first_frame_height)[1] for flowable in story)
-    if cover_height > first_frame_height-8:
-        story=[FullWidthKeepInFrame(usable,first_frame_height-4,story,mode='shrink',hAlign='LEFT',vAlign='TOP')]
     story.extend([NextPageTemplate('Annexure'), PageBreak()])
     append_sections([section for section in model['sections'] if section.get('annexure')])
     annexure_footer=Table([[image('payment_options.jpg',usable*.46),image('signature.png',usable*.44)]],
@@ -240,6 +228,18 @@ def pdf(doc):
         ('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),
         ('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
     story.append(annexure_footer)
+    # The cover and annexure remain separate intended pages. Grow their shared
+    # page size to fit the taller one; never shrink text or let content spill.
+    page_break_index=next(index for index,flowable in enumerate(story) if isinstance(flowable,PageBreak))
+    cover_height=sum(flowable.wrap(usable,1000000)[1] for flowable in story[:page_break_index])
+    annexure_height=sum(flowable.wrap(usable,1000000)[1] for flowable in story[page_break_index+1:])
+    height=max(A4[1],max(cover_height,annexure_height)+2*margin+header_height+24)
+    document=BaseDocTemplate(output,pagesize=(width,height),
+        title='Proforma Invoice '+doc['reference'],author=doc['company']['seller'][0])
+    document.addPageTemplates([
+        PageTemplate(id='First',frames=frame(height-margin-header_height-2,'first'),onPage=first_page,autoNextPageTemplate='Later'),
+        PageTemplate(id='Later',frames=frame(height-margin,'later')),
+        PageTemplate(id='Annexure',frames=frame(height-margin-header_height-2,'annexure'),onPage=first_page)])
     document.build(story,canvasmaker=FinalPageNoticeCanvas)
     return output.getvalue()
 
@@ -248,13 +248,13 @@ def xlsx(doc):
     output=BytesIO();book=xlsxwriter.Workbook(output,{'in_memory':True,'strings_to_formulas':False,'strings_to_urls':False})
     sheet=book.add_worksheet('Proforma Invoice');sheet.hide_gridlines(2)
     sheet.ignore_errors({'number_stored_as_text':'A1:K1048576'})
-    sheet.set_paper(9);sheet.set_portrait();sheet.fit_to_pages(1,1);sheet.set_margins(.47,.47,.47,.47)
+    sheet.set_paper(9);sheet.set_portrait();sheet.set_margins(.47,.47,.47,.47)
     model=merge_delivery_terms_export(merge_export_words(layout(doc)))
     for index,width in enumerate(model['widths']):sheet.set_column(index,index,width)
     formats={};format_values={}
     symbol=currency_symbol(doc['currency'])
     for kind in ('','bold','head','bank_title','warning','final_term','title','center','amount','bold_amount','terms','date_label'):
-        values={'font_name':'Cambria','font_size':20 if kind=='title' else 10 if kind in ('terms','final_term') else 12,
+        values={'font_name':'Times New Roman','font_size':16 if kind=='title' else 9 if kind in ('terms','final_term') else 11,
             'font_color':'#FF0000' if kind=='warning' else '#000000','text_wrap':True,'valign':'top',
             'left':1,'right':1,'top':0,'bottom':0,'border_color':'#000000',
             'bold':kind in ('bold','head','bank_title','warning','final_term','title','bold_amount')}
@@ -329,7 +329,8 @@ def xlsx(doc):
                             'left':0 if cell.get('open_left') else 2 if col==0 else 1,
                             'right':0 if cell.get('open_right') else 2 if end==10 else 1,
                             'valign':'vcenter' if single_item_cell else 'top'})
-                    number=(cell.get('numeric') or cell['field'] in ('shipping_charges','bank_charges') or quantity or (cell['field'] or '').endswith('.unit_price')) and chunk_index==0 and not cell.get('free')
+                    field=cell.get('field') or ''
+                    number=(cell.get('numeric') or field in ('shipping_charges','bank_charges') or quantity or field.endswith('.unit_price')) and chunk_index==0 and not cell.get('free')
                     if cell['span']>1:sheet.merge_range(row_index,col,row_index,end,'',fmt)
                     if number:
                         decimal=Decimal(cell['text'])
@@ -344,10 +345,10 @@ def xlsx(doc):
                     else:sheet.write_string(row_index,col,value,fmt)
                     if chunk_index==0 and (cell.get('calculated') in ('subtotal','goods_total','tax','grand_total') or (cell.get('calculated') or '').endswith('.line_total')):
                         formula_cells.append((row_index,col,fmt,cell['calculated'],cell['text']))
-                    height=max(height,len(lines)*(13 if cell['style'] in ('terms','final_term') else 16)+3)
+                    height=max(height,len(lines)*(14 if cell['style'] in ('terms','final_term') else 16)+3)
                     if cell.get('header_metadata'):height=max(height,len(lines)*16+2)
-                if section['name']=='parties' and index==1:height=max(height,45)
-                if section['name']=='parties' and index==3:height=max(height,40)
+                if section['name']=='parties' and index==1:height=max(height,36)
+                if section['name']=='parties' and index==3:height=max(height,32)
                 if section['name']=='items' and index>0 and len(section['rows'])==2:height=max(height,85)
                 if section['name']=='title':height=max(height,32)
                 sheet.set_row(row_index,min(409,height));row_index+=1
@@ -365,7 +366,7 @@ def xlsx(doc):
         for col in range(11):sheet.write_blank(row,col,None,left if col==0 else right if col==10 else edge)
     row_index=footer_start+5
     if model['shipping_notice']:
-        notice_format=book.add_format({'font_name':'Cambria','font_size':11,'bold':True,
+        notice_format=book.add_format({'font_name':'Times New Roman','font_size':9,'bold':True,
             'font_color':'#FF0000','bg_color':'#FFFF00','text_wrap':True,'valign':'vcenter',
             'left':2,'right':2,'top':1,'bottom':2,'border_color':'#000000'})
         sheet.merge_range(row_index,0,row_index,10,model['shipping_notice'],notice_format)
@@ -378,7 +379,6 @@ def xlsx(doc):
     annexure_start = row_index + 3
     for gap_row in range(row_index, annexure_start):
         sheet.set_row(gap_row, 15)
-    sheet.set_print_scale(70)
     sheet.set_h_pagebreaks([annexure_start])
     annexure_subtotal = write_annexure(book, doc, coordinates, sheet, annexure_start, model['legal_notice'], image)
     for row,col,fmt,path,cached in formula_cells:
@@ -429,8 +429,6 @@ def write_annexure(book, doc, cover_coordinates, sheet, start_row, legal_notice,
                 options.update(align='center')
                 if cell.get('accounting'):
                     options['num_format']='"'+symbol+'" #,##0.00'
-            if cell.get('nowrap'):
-                options.update(text_wrap=True,font_size=8)
             if cell.get('uom'):
                 options['num_format'] = '0 "'+cell['uom']+'"'
             formats[key]=book.add_format(options)
@@ -521,7 +519,7 @@ def write_annexure(book, doc, cover_coordinates, sheet, start_row, legal_notice,
     right_footer_width=sum(int(width*7+5) for width in WIDTHS[5:])
     insert_image('payment_options.jpg',row,0,left_footer_width*.9,120)
     insert_image('signature.png',row,5,right_footer_width*.8,120)
-    legal=book.add_format({'font_name':'Cambria','font_size':8,'align':'center','valign':'vcenter','text_wrap':True})
+    legal=book.add_format({'font_name':'Times New Roman','font_size':8,'align':'center','valign':'vcenter','text_wrap':True})
     sheet.merge_range(row+5,0,row+5,10,legal_notice,legal)
     sheet.set_row(row+5,28)
     sheet.print_area(0,0,row+5,10)
