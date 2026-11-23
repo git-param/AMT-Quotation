@@ -98,7 +98,7 @@
                         </div>
                         <p id="currencyHelp" class="composer-currency-help">India uses INR. Changing currency does not convert prices.</p>
                         <div class="fields composer-fields composer-fields--shipping">
-                            <div class="form-field"><label for="delivery_terms">Delivery terms</label><input id="delivery_terms" type="text" value="DAP" readonly></div>
+                            <div class="form-field"><label for="delivery_terms">Delivery terms</label><select id="delivery_terms"><option value="DAP" selected>DAP</option><option value="EXW">Ex-work</option></select></div>
                             <div class="form-field"><label for="delivery_time">Delivery time</label><input id="delivery_time" type="text" value="4 to 6 business days"></div>
                             <div class="form-field"><label for="dispatch_method">Dispatch By</label><input id="dispatch_method" type="text" value="DHL/Fedex/Aramex"></div>
                             <div class="form-field"><label for="shipping_charges">Shipping charges (order currency)</label><input id="shipping_charges" type="number" min="0" step="0.01" value="0"></div>
@@ -183,21 +183,23 @@
                             <div><span class="discount-eyebrow">Pricing adjustment</span><h3>PI discount</h3><p>Choose a discount and the items it applies to.</p></div>
                         </div>
                         <div class="fields discount-fields">
-                            <div class="form-field"><label for="discountType">Discount type</label><select id="discountType"><option value="percent">Percentage (%)</option><option value="amount">Amount</option></select></div>
-                            <div class="form-field"><label id="discountValueLabel" for="discountValue">Discount (%)</label><input id="discountValue" type="number" min="0.01" max="100" step="0.01" required></div>
+                            <div class="form-field"><label for="discountMethod">Discount method</label><select id="discountMethod"><option value="individual">Set discount for each SKU</option><option value="shared">Same discount for selected SKUs</option></select></div>
+                            <div class="form-field"><label for="discountType">Give discount by</label><select id="discountType"><option value="percent">Percentage</option><option value="amount">Amount per unit</option></select></div>
+                            <div class="form-field"><label id="discountValueLabel" for="discountValue">Discount (%)</label><input id="discountValue" type="text" inputmode="decimal" autocomplete="off" required></div>
                             <div class="form-field"><label for="discountScope">Apply discount to</label><select id="discountScope"><option value="all">All SKUs</option><option value="single">Single SKU</option><option value="multiple">Select multiple SKUs</option><option value="total">PI total</option></select></div>
                         </div>
                         <p id="discountLimitHint" class="discount-limit-notice" role="status" aria-live="polite"></p>
                         <p id="discountHint" class="discount-hint">Percentage applies to each selected SKU line, before shipping and GST.</p>
                         <fieldset id="discountSkus" hidden><legend id="discountSkuLegend">Choose items</legend><p id="discountSelectionCount" class="discount-selection-count" role="status"></p><div id="discountSkuChoices"></div></fieldset>
-                        <label class="discount-visibility"><input id="discountShow" type="checkbox" checked><span><strong>Show discount in the PI</strong><small>Discounted prices apply even when discount details are hidden.</small></span></label>
+                        <label class="discount-visibility"><input id="discountShow" type="checkbox"><span><strong>Show discount in the PI</strong><small>Discounted prices apply even when discount details are hidden.</small></span></label>
+                        <label class="discount-visibility"><input id="discountRoundToTen" type="checkbox"><span><strong>Round final prices for all SKUs to the nearest 10</strong><small>Rounds each final unit price to the nearest 10. Off by default.</small></span></label>
                         <p id="discountError" class="error" role="alert" hidden></p>
                         <div class="discount-actions"><button id="removeDiscount" class="btn-sm btn-del" type="button">Remove discount</button><div><button id="cancelDiscount" class="btn-sm" type="button">Cancel</button><button id="applyDiscount" class="btn-sm btn-add" type="submit">Apply discount</button></div></div>
                     </form>
                     <form id="lineForm" class="line-editor" hidden>
                         <div class="line-editor-heading">
                             <span class="line-editor-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z M13 6l5 5"/></svg></span>
-                            <div><span class="line-editor-eyebrow">Item details</span><h3>Edit PI item</h3><p>Update this item's quantity, price and invoice details.</p></div>
+                            <div><span class="line-editor-eyebrow">Item details</span><h3>Edit PI item</h3><p>Update the product description and permitted item details.</p></div>
                         </div>
                         <section class="line-editor-group" aria-labelledby="lineProductHeading">
                         <h4 id="lineProductHeading">Product</h4>

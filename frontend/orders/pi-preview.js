@@ -86,13 +86,14 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     if(input.scrollHeight)input.style.height=input.scrollHeight+'px';
     input.syncRequiredHighlight?.();
   }
-  function field(parent, label, value, path, multiline = false, type = "text") {
+  function field(parent, label, value, path, multiline = false, type = "text", options = null) {
     const wrap = node("label", undefined, "pi-field");
     wrap.append(node("span", label));
     const unit=path.endsWith('.uom');
-    const input = node(unit?'select':multiline ? "textarea" : "input");
+    const input = node(unit||options?'select':multiline ? "textarea" : "input");
     if (!multiline&&!unit) input.type = type;
     if(unit)for(const value of ['PCs','Lot','Kit','set']){const option=node('option',value==='set'?'Set':value);option.value=value;input.append(option);}
+    if(options)for(const [optionValue,optionLabel] of options){const option=node('option',optionLabel);option.value=optionValue;input.append(option);}
     input.value = value ?? "";
     input.dataset.piField = path;
     input.setAttribute("aria-label", label);
@@ -233,7 +234,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   async function run(callback){
     if(busy)return;busy=true;host.setAttribute('aria-busy','true');
     toolbar.querySelectorAll('button').forEach(button=>button.disabled=true);
-    try{await callback();}catch(error){status.textContent=error.message;status.classList.add('error');status.focus();window.skuFeedback?.show(error.message,true);}
+    try{await callback();}catch(error){status.textContent=error.message;status.classList.add('error');status.focus();if(error.details?.code==='exwork_india_required')window.alert(error.message);window.skuFeedback?.show(error.message,true);}
     finally{busy=false;host.setAttribute('aria-busy','false');status.classList.remove('is-generating');toolbar.querySelectorAll('button').forEach(button=>button.disabled=false);}
   }
   function button(label,callback,primary=false){
@@ -254,7 +255,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
         if(!response.ok){
           let error=null;
           try{error=await response.json();}catch{ /* An upstream error page may be HTML. */ }
-          throw new Error(error?.error||`Unable to open print preview (HTTP ${response.status}).`);
+          const failure=new Error(error?.error||`Unable to open print preview (HTTP ${response.status}).`);failure.details=error;throw failure;
         }
         const blob=await response.blob();clearPrintUrl();printUrl=URL.createObjectURL(blob);
         paper.hidden=true;printFrame.hidden=false;printFrame.src=printUrl;
@@ -356,11 +357,11 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
             partyField(td,cell.value,cell.field,cell.buyer_country||'');
           } else if (cell.field) {
             const amount = cell.style.includes("amount") && !cell.free;
-            const input = field(td, cell.label || (amount ? symbol : cell.aria || cell.field.split(".").at(-1).replaceAll("_", " ")), cell.free ? 'Free' : cell.value, cell.field, cell.multiline, cell.free ? 'text' : cell.type || "text");
+            const input = field(td, cell.label || (amount ? symbol : cell.aria || cell.field.split(".").at(-1).replaceAll("_", " ")), cell.free ? 'Free' : cell.value, cell.field, cell.multiline, cell.free ? 'text' : cell.type || "text", cell.options || null);
             if(cell.discounted_rate){input.readOnly=true;input.dataset.discountedRate='true';input.title='Discounted rate per item. Edit the order item price before applying the discount.';}
             if(cell.calculated)calculated.push({path:cell.calculated,input,autoQuantity:cell.auto_quantity});
             if(cell.auto_quantity){input.maxLength=200;input.title='Edit the displayed total quantity. Clear to restore the automatic total.';}
-            if (cell.readonly) { input.readOnly = true; input.title = cell.field==='order.pi_reference'?'The PI number is confirmed from the database when you generate PDF or Excel.':cell.field==='order.delivery_terms'?'Delivery terms are fixed at DAP.':cell.field?.endsWith('.line_total')?'Calculated after discount. Edit quantity or unit price to change this amount.':cell.field?.startsWith('lines.')?'Lookup SKU details can only be edited by Admins and Sales TLs.':'Shared HSN code managed in Configuration'; }
+            if (cell.readonly) { input.readOnly = true; input.title = cell.field==='order.pi_reference'?'The PI number is confirmed from the database when you generate PDF or Excel.':cell.field?.endsWith('.line_total')?'Calculated after discount. Edit quantity or unit price to change this amount.':cell.field?.startsWith('lines.')?'Lookup SKU details can only be edited by Admins and Sales TLs.':'Shared HSN code managed in Configuration'; }
             if (!cell.label && !amount) td.lastChild.classList.add("pi-unlabelled");
             if (cell.editor_rows) input.rows = 12;
             else if (cell.multiline) input.rows = cell.field.startsWith("delivery.") ? 5 : 2;

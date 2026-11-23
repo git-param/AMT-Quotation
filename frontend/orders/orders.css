@@ -267,6 +267,32 @@ body.embedded .wrap > section.panel:first-of-type {
 #invoiceList .pi-download-row a {
   padding: 0;
 }
+#invoiceList .pi-version-history {
+  flex: 1 0 100%;
+  display: grid;
+  gap: 6px;
+  padding: 4px 0 0 12px;
+  border-left: 2px solid #dbe6f2;
+  color: #526173;
+  font-size: 12px;
+}
+#invoiceList .pi-version-history > strong {
+  min-width: 0;
+  color: #123b68;
+  font-size: 12px;
+}
+#invoiceList .pi-version-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+#invoiceList .pi-version-entry span {
+  flex: 0 1 auto;
+}
+#invoiceList .pi-version-entry a {
+  font-size: 11px;
+}
 #invoiceList .pi-action-button {
   margin-left: auto;
 }
@@ -2184,13 +2210,19 @@ body.embedded #orderForm .consignee-editor textarea {
   font-size: 12px;
 }
 #discountSkuChoices {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
   max-height: 340px;
   overflow: auto;
   padding: 3px;
 }
+.discount-price-table { width:100%; border-collapse:collapse; background:#fff; }
+.discount-price-table th,.discount-price-table td { padding:10px 12px; border-bottom:1px solid #e2e8f0; text-align:left; }
+.discount-price-table th { position:sticky; top:0; z-index:1; background:#f8fafc; color:#475569; font-size:12px; }
+.discount-price-table td { color:#1e293b; font-size:13px; }
+.discount-price-table td:first-child { white-space:nowrap; }
+.discount-price-table td:first-child input { margin:0 8px 0 0; accent-color:#2563eb; }
+.discount-price-table td input[type="text"] { box-sizing:border-box; width:100%; min-width:100px; padding:8px; border:1px solid #cbd5e1; border-radius:6px; color:#0f172a; background:#fff; font:inherit; font-variant-numeric:tabular-nums; }
+.discount-price-table td input[type="text"]:read-only { background:#f8fafc; color:#475569; cursor:not-allowed; }
+.discount-price-table td input[type="text"]:focus { outline:3px solid #bfdbfe; border-color:#3b82f6; }
 #discountSkuChoices .discount-sku-card {
   display: flex;
   align-items: center;

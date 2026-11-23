@@ -33,8 +33,8 @@ lockout safeguard when the app only sees an internal proxy address. Configure
 - Added append-only `security_events` for successful and policy-blocked logins, logout, CSRF rejection, and password changes. Login submissions are counted by the Redis or bounded in-memory limiter; failed and throttled submissions do not write per-attempt SQLite events.
 - Added `Secure`/`HttpOnly`/`SameSite` cookie configuration, 2 MiB request limits, clickjacking protection, MIME-sniffing protection, referrer policy, permissions policy, opener isolation, and HSTS when HTTPS mode is enabled.
 - Removed direct trust of client-provided `X-Forwarded-For`. Proxy headers are used only through Werkzeug `ProxyFix` when `AMT_TRUSTED_PROXY_COUNT` is explicitly configured.
-- Removed the hard-coded `manager/admin123` bootstrap. A first admin is created only from an explicit 12+ character bootstrap password environment variable.
-- New and changed passwords now require 12 to 128 characters.
+- Removed the hard-coded `manager/admin123` bootstrap. A first admin is created only from an explicit 8+ character bootstrap password environment variable.
+- New and changed passwords now require 8 to 128 characters.
 
 ### Required production configuration
 
@@ -52,7 +52,7 @@ For a new empty database only, set the bootstrap credentials before the first st
 
 ```text
 AMT_BOOTSTRAP_ADMIN_USERNAME=manager
-AMT_BOOTSTRAP_ADMIN_PASSWORD=<unique-password-of-at-least-12-characters>
+AMT_BOOTSTRAP_ADMIN_PASSWORD=<unique-password-of-at-least-8-characters>
 ```
 
 Remove both bootstrap variables after the account is created. Existing databases are not changed.

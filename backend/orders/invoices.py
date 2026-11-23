@@ -197,13 +197,16 @@ def calculate(state, currency, rate, tax_rate):
                       **{key:format(convert(line[key],line['currency']),'.2f') for key in ('catalog_original_price','catalog_sale_price') if line.get(key) is not None}})
     from backend.orders.discounts import apply
     lines, summary_discount, discount_total = apply(lines, order.get('discount'),
-        lambda value: convert(value, order['currency']), currency)
+        lambda value, source=None: convert(value, source or order['currency']), currency)
     from backend.orders.policy import check_reduction
+    policy_net_totals={}
     for line in lines:
+        policy_net=Decimal(line.get('policy_net_total',line['line_total']))
+        policy_net_totals[line['id']]=policy_net
         check_reduction(Decimal(line['policy_base_price'])*Decimal(line['quantity']),
-                        Decimal(line['line_total']),sku=line['sku'])
+                        policy_net,sku=line['sku'])
     if summary_discount:
-        gross=sum((Decimal(line['line_total']) for line in lines),Decimal(0))
+        gross=sum(policy_net_totals.values(),Decimal(0))
         baseline=sum((Decimal(line['policy_base_price'])*Decimal(line['quantity']) for line in lines),Decimal(0))
         check_reduction(baseline,gross-summary_discount)
     subtotal = sum((Decimal(line['line_total']) for line in lines), Decimal(0)) - summary_discount
@@ -441,8 +444,16 @@ def generate_invoice(order_id):
             raise ValueError('Choose USD or INR PI currency.')
         if order['status'] == 'cancelled':
             raise ValueError('Cancelled orders cannot generate a PI.')
-        generated_reference = allocate_pi_reference(connection, user['id'])
-        if connection.execute('SELECT 1 FROM order_invoices WHERE reference=?',(generated_reference,)).fetchone():
+        existing_invoice = connection.execute(
+            'SELECT id,reference FROM order_invoices WHERE order_id=? '
+            'ORDER BY CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, '
+            'CASE WHEN reference=? THEN 0 ELSE 1 END, id DESC LIMIT 1',
+            (order_id, order['pi_reference'])).fetchone()
+        generated_reference = (existing_invoice['reference'] if existing_invoice
+                               else allocate_pi_reference(connection, user['id']))
+        conflict = connection.execute('SELECT id FROM order_invoices WHERE reference=?',
+                                      (generated_reference,)).fetchone()
+        if conflict and (not existing_invoice or conflict['id'] != existing_invoice['id']):
             raise ValueError('This PI number already exists. Ask an admin to check the PI number sequence.')
         order = dict(order)
         order['pi_reference'] = generated_reference
@@ -451,7 +462,7 @@ def generate_invoice(order_id):
             raise ValueError('Use Preview PI to generate a discounted invoice with PDF and Excel exports.')
         if Decimal(state['order'].get('bank_charges', '0')):
             raise ValueError('Use Preview PI to include bank charges in the invoice.')
-        state['order']['delivery_terms'] = 'DAP'
+        state['order']['delivery_terms'] = state['order'].get('delivery_terms') or 'DAP'
         if not state['lines']:
             raise ValueError('Add at least one SKU to this order before generating a PI.')
         if state['legacy_lines_requiring_review']:
@@ -487,24 +498,43 @@ def generate_invoice(order_id):
         workbook = render(raw, sheet, first, state, totals, reference, issued, user['username'])
         snapshot = {'state': state, 'totals': totals, 'reference': reference, 'date': issued,
                     'payment_terms_source': payment_source}
-        cursor = connection.execute('INSERT INTO order_invoices '
-            '(order_id, reference, currency, snapshot_json, workbook, created_by) '
-            'VALUES (?, ?, ?, ?, ?, ?)',
-            (order_id, reference, data['currency'], json.dumps(snapshot), workbook, user['id']))
+        snapshot_json = json.dumps(snapshot)
+        if existing_invoice:
+            from backend.orders.invoice_versions import archive_generation
+            archive_generation(connection,existing_invoice['id'],order_id,reference,
+                data['currency'],snapshot_json,workbook,'xlsm',None,user['id'])
+            connection.execute('UPDATE order_invoices SET reference=?,currency=?,snapshot_json=?,workbook=?,'
+                "workbook_format='xlsm',pdf=NULL,deleted_at=NULL,deleted_by=NULL WHERE id=?",
+                (reference, data['currency'], snapshot_json, workbook, existing_invoice['id']))
+            invoice_id = existing_invoice['id']
+        else:
+            cursor = connection.execute('INSERT INTO order_invoices '
+                '(order_id, reference, currency, snapshot_json, workbook, created_by) '
+                'VALUES (?, ?, ?, ?, ?, ?)',
+                (order_id, reference, data['currency'], snapshot_json, workbook, user['id']))
+            invoice_id = cursor.lastrowid
+            from backend.orders.invoice_versions import archive_invoice
+            archive_invoice(connection,{
+                'invoice_id':invoice_id,'order_id':order_id,'reference':reference,
+                'currency':data['currency'],'snapshot_json':snapshot_json,'workbook':workbook,
+                'workbook_format':'xlsm','pdf':None,'created_by':user['id'],
+            },1,created_by=user['id'])
         connection.execute("UPDATE client_orders SET pi_reference = ?, pi_date = ?, status = 'completed', "
             "updated_by = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
             (reference, issued, user['id'], order_id))
         record_revision(connection, order_id, user, 'edit')
-        record_action('pi_generate', 'order', order_id,
-                      {'invoice_id': cursor.lastrowid, 'reference': reference,
+        record_action('pi_update' if existing_invoice else 'pi_generate', 'order', order_id,
+                      {'invoice_id': invoice_id, 'reference': reference,
                        'currency': data['currency'],
                        'usd_inr_rate': totals['usd_inr_rate']}, actor=user,
                       connection=connection)
         connection.commit()
-        return jsonify(id=cursor.lastrowid, reference=reference, totals=totals,
-                       download_url=f'/api/orders/{order_id}/invoices/{cursor.lastrowid}/download'), 201
+        return jsonify(id=invoice_id, reference=reference, totals=totals,
+                       download_url=f'/api/orders/{order_id}/invoices/{invoice_id}/download'), 200 if existing_invoice else 201
     except ValueError as error:
-        return jsonify(error=str(error), missing_fields=getattr(error, 'missing_fields', [])), 400
+        payload={'error':str(error),'missing_fields':getattr(error,'missing_fields',[])}
+        if getattr(error,'code',None):payload['code']=error.code
+        return jsonify(payload),400
     finally:
         connection.rollback()
         connection.close()
@@ -573,5 +603,41 @@ def download_invoice(order_id, invoice_id):
                          download_name=invoice_filename(invoice['reference'],output_format),
                          mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' if output_format=='xlsx'
                          else 'application/vnd.ms-excel.sheet.macroEnabled.12')
+    finally:
+        connection.close()
+
+
+@bp.route('/api/orders/<int:order_id>/invoices/<int:invoice_id>/versions/<int:version_no>/download')
+@authenticated_required
+def download_invoice_version(order_id, invoice_id, version_no):
+    from backend.orders.filenames import invoice_filename
+    connection = get_db()
+    try:
+        if not read_order(connection, get_current_user(), order_id):
+            return jsonify(error='PI not found.'), 404
+        version = connection.execute(
+            'SELECT v.* FROM order_invoice_versions v JOIN order_invoices i ON i.id=v.invoice_id '
+            'WHERE v.order_id=? AND v.invoice_id=? AND v.version_no=? AND i.deleted_at IS NULL',
+            (order_id, invoice_id, version_no),
+        ).fetchone()
+        if not version:
+            return jsonify(error='PI version not found.'), 404
+        output_format = request.args.get('format', version['workbook_format'])
+        if output_format == 'pdf':
+            if version['pdf'] is None:
+                return jsonify(error='This PI version has no saved PDF.'), 404
+            output = version['pdf']
+            mimetype = 'application/pdf'
+        elif output_format == version['workbook_format']:
+            output = version['workbook']
+            mimetype = ('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                        if output_format == 'xlsx' else
+                        'application/vnd.ms-excel.sheet.macroEnabled.12')
+        else:
+            return jsonify(error='The requested PI version format is not available.'), 400
+        base = invoice_filename(version['reference'], output_format)
+        stem, extension = base.rsplit('.', 1)
+        return send_file(BytesIO(output), as_attachment=True,
+            download_name=f'{stem}-v{version_no}.{extension}', mimetype=mimetype)
     finally:
         connection.close()

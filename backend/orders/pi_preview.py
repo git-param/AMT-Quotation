@@ -23,7 +23,9 @@ from backend.scalability.pi_render import files as render_invoice_files
 
 
 def validation_error(error):
-    return jsonify(error=str(error), missing_fields=getattr(error, 'missing_fields', [])), 400
+    payload={'error':str(error),'missing_fields':getattr(error,'missing_fields',[])}
+    if getattr(error,'code',None):payload['code']=error.code
+    return jsonify(payload),400
 
 
 class PreviewConflict(ValueError):
@@ -58,7 +60,7 @@ def preview_layout(document,user):
                 field=cell.get('field') or ''
                 if field.startswith('lines.'):
                     parts=field.split('.')
-                    if int(parts[1]) in locked and parts[-1] not in ('quantity','uom'):cell['readonly']=True
+                    if int(parts[1]) in locked and parts[-1] not in ('quantity','uom','description'):cell['readonly']=True
                 if cell.get('field')=='order.pi_reference':
                     cell['readonly']=not allowed
     return model
@@ -103,7 +105,7 @@ def persist_order_edits(connection, order_id, user, order, previous, doc):
         if order['currency'] != doc['currency']:
             order_changes['currency'] = doc['currency']
             discount = doc['order'].get('discount')
-            if discount and discount['type'] == 'amount':
+            if discount and discount['type'] in ('amount', 'unit_amount'):
                 from backend.orders.invoices import money
                 from decimal import Decimal
                 rates = doc['source_conversion'].get('exchange_rates')
@@ -146,7 +148,8 @@ def persist_order_edits(connection, order_id, user, order, previous, doc):
                 raise PreviewConflict('An order item changed after this preview was opened. Open a new PI preview.')
             line_data = {key:line[key] for key in changed}
             values = order_line({**line_data,
-                **({'currency':doc['currency']} if 'unit_price' in changed else {})},row)
+                **({'currency':doc['currency']} if 'unit_price' in changed else {})},row,
+                allow_description_edit=True)
             columns = {'quantity':'quantity_milli','unit_price':'unit_price_minor',
                        'catalog_original_price':'catalog_original_price_minor'}
             updates = {columns.get(key,key):values[columns.get(key,key)] for key in changed}
@@ -249,10 +252,23 @@ def save_preview(order_id,preview_id=None):
             if set(data)-{'currency','usd_inr_rate','bulk_description'}:raise ValueError('Invalid PI preview fields.')
             original_reference=order['pi_reference']
             order=dict(order)
-            order['pi_reference']='PI-PENDING'
+            existing_invoice=connection.execute(
+                'SELECT id,reference FROM order_invoices WHERE order_id=? '
+                'ORDER BY CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, '
+                'CASE WHEN reference=? THEN 0 ELSE 1 END, id DESC LIMIT 1',
+                (order_id,original_reference)).fetchone()
+            if existing_invoice:
+                order['pi_reference']=existing_invoice['reference']
+            else:
+                order['pi_reference']='PI-PENDING'
             doc=prepare(details(connection,order),user,data.get('currency'),data.get('usd_inr_rate'),data.get('bulk_description'))
-            doc['reference_pending']=True
-            doc['source_state']['order']['pi_reference']=original_reference
+            if existing_invoice:
+                doc['source_invoice_id']=existing_invoice['id']
+                doc['reference_pending']=False
+                doc['source_state']['order']['pi_reference']=existing_invoice['reference']
+            else:
+                doc['reference_pending']=True
+                doc['source_state']['order']['pi_reference']=original_reference
             preview_id=uuid4().hex
         if not doc.get('totals',{}).get('lines'):
             raise ValueError('Add at least one SKU to this order before generating a PI.')
@@ -390,7 +406,7 @@ def issue_preview(order_id):
         source=doc.get('source_invoice_id')
         counter=pi_number_last_used(connection)
         if source:
-            invoice=connection.execute('SELECT reference FROM order_invoices WHERE id=? AND order_id=? AND deleted_at IS NULL',(source,order_id)).fetchone()
+            invoice=connection.execute('SELECT reference FROM order_invoices WHERE id=? AND order_id=?',(source,order_id)).fetchone()
             if not invoice:return jsonify(error='The saved PI is no longer available.'),409
             reference=invoice['reference']
         else:
@@ -425,7 +441,7 @@ def issue_preview(order_id):
             return jsonify(error='The order or PI preview changed while the files were prepared. Review the latest preview and try again.'),409
         check_document_discount(doc)
         if source:
-            invoice=connection.execute('SELECT reference FROM order_invoices WHERE id=? AND order_id=? AND deleted_at IS NULL',(source,order_id)).fetchone()
+            invoice=connection.execute('SELECT reference FROM order_invoices WHERE id=? AND order_id=?',(source,order_id)).fetchone()
             if not invoice or invoice['reference']!=reference:
                 return jsonify(error='The saved PI changed while the files were prepared. Open a new preview.'),409
         else:
@@ -435,15 +451,27 @@ def issue_preview(order_id):
                 return jsonify(error='This PI number already exists. Ask an admin to check the PI number sequence.'),409
             confirmed=allocate_pi_reference(connection,user['id'])
             if confirmed!=reference:raise ValueError('The PI number changed. Generate the PI again.')
+        for snapshot in (doc['totals'],doc.get('source_conversion',{})):
+            for line in snapshot.get('lines',[]):
+                line.pop('policy_net_total',None)
         document_json=json.dumps(doc)
         if source:
-            connection.execute('UPDATE order_invoices SET reference=?,currency=?,snapshot_json=?,workbook=?,pdf=? WHERE id=?',
+            from backend.orders.invoice_versions import archive_generation
+            archive_generation(connection,source,order_id,reference,doc['currency'],
+                document_json,workbook,'xlsx',pdf,user['id'])
+            connection.execute("UPDATE order_invoices SET reference=?,currency=?,snapshot_json=?,workbook=?,workbook_format='xlsx',pdf=?,deleted_at=NULL,deleted_by=NULL WHERE id=?",
                 (reference,doc['currency'],document_json,workbook,pdf,source))
             invoice_id=source
         else:
             cursor=connection.execute('INSERT INTO order_invoices(order_id,reference,currency,snapshot_json,workbook,created_by,workbook_format,pdf) '
                 "VALUES(?,?,?,?,?,?,'xlsx',?)",(order_id,reference,doc['currency'],document_json,workbook,user['id'],pdf))
             invoice_id=cursor.lastrowid
+            from backend.orders.invoice_versions import archive_invoice
+            archive_invoice(connection,{
+                'invoice_id':invoice_id,'order_id':order_id,'reference':reference,
+                'currency':doc['currency'],'snapshot_json':document_json,'workbook':workbook,
+                'workbook_format':'xlsx','pdf':pdf,'created_by':user['id'],
+            },1,created_by=user['id'])
         connection.execute('UPDATE invoice_previews SET issued_invoice_id=?,document_json=? WHERE id=?',(invoice_id,document_json,row['id']))
         connection.execute("UPDATE client_orders SET pi_reference=?,pi_date=?,status='completed',updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
             (reference,doc['date'],user['id'],order_id))

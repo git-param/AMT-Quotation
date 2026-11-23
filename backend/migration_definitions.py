@@ -901,5 +901,23 @@ MIGRATIONS = (
     (44, 'unique_user_emails', (
         "CREATE UNIQUE INDEX idx_users_email_unique ON users(email COLLATE NOCASE) WHERE trim(email) <> ''",
     )),
+    (45, 'order_invoice_generation_versions', (
+        '''CREATE TABLE order_invoice_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_id INTEGER NOT NULL REFERENCES order_invoices(id) ON DELETE RESTRICT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            version_no INTEGER NOT NULL CHECK (version_no > 0),
+            reference TEXT NOT NULL,
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR')),
+            snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
+            workbook BLOB NOT NULL,
+            workbook_format TEXT NOT NULL CHECK (workbook_format IN ('xlsx','xlsm')),
+            pdf BLOB,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE(invoice_id, version_no)
+        )''',
+        'CREATE INDEX idx_invoice_versions_order ON order_invoice_versions(order_id, invoice_id, version_no)',
+    )),
 
 )

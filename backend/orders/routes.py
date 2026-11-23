@@ -391,7 +391,7 @@ def order_lines(order_id, line_id=None):
             )
             action = 'line_remove'
         elif request.method == 'PUT':
-            values = order_line(data, row)
+            values = order_line(data, row, allow_description_edit=True)
             if values['sku'].strip().lower()!=row['sku'].strip().lower() and connection.execute(
                     'SELECT 1 FROM order_sku_lines WHERE order_id=? AND id!=? '
                     'AND trim(sku)=? COLLATE NOCASE AND is_active=1',

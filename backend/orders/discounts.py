@@ -8,10 +8,16 @@ CENT = Decimal('0.01')
 def validate(value, lines):
     if value is None:
         return None
-    if not isinstance(value, dict) or set(value) != {'type', 'value', 'scope', 'line_ids', 'show_on_pi'}:
+    allowed = {'type', 'value', 'scope', 'line_ids', 'show_on_pi'}
+    optional = {'line_percentages', 'line_amounts', 'round_to_ten'}
+    if not isinstance(value, dict) or set(value) - allowed - optional or not allowed.issubset(value) or len(set(value) & {'line_percentages','line_amounts'}) > 1:
         raise ValueError('Provide the discount type, value, scope, SKU lines and PI visibility.')
-    if value['type'] not in ('percent', 'amount') or value['scope'] not in ('all', 'single', 'multiple', 'total'):
+    if 'round_to_ten' in value and type(value['round_to_ten']) is not bool:
+        raise ValueError('Choose whether to round all SKU prices to the nearest ten.')
+    if value['type'] not in ('percent', 'amount', 'unit_amount') or value['scope'] not in ('all', 'single', 'multiple', 'total'):
         raise ValueError('Choose a valid discount type and target.')
+    if value['type'] == 'unit_amount' and value['scope'] == 'total':
+        raise ValueError('A per-unit discount must target SKU lines.')
     if type(value['show_on_pi']) is not bool:
         raise ValueError('Choose whether to show the discount on the PI.')
     ids = value['line_ids']
@@ -24,13 +30,43 @@ def validate(value, lines):
     if set(ids) - {line['id'] for line in lines}:
         raise ValueError('Choose active SKU lines belonging to this order.')
     maximum = Decimal('999999999.99')
-    scaled = number(value['value'], 2, maximum, True)
+    scaled = number(value['value'], 2, maximum, not bool(value.get('line_percentages') or value.get('line_amounts')))
     if not lines:
         raise ValueError('Add SKU lines before giving a discount.')
     if value['type'] == 'percent':
         from backend.orders.policy import check_percent
-        check_percent(Decimal(scaled)/100)
-    return {**value, 'value': format(Decimal(scaled) / 100, '.2f')}
+        percentages = value.get('line_percentages')
+        if percentages is not None and not isinstance(percentages, dict):
+            raise ValueError('Set a target price for every selected SKU.')
+        if not value.get('line_percentages'):
+            check_percent(Decimal(scaled)/100)
+    percentages = value.get('line_percentages')
+    amounts = value.get('line_amounts')
+    per_line = percentages if percentages is not None else amounts
+    if per_line is not None:
+        expected_ids = {str(line['id']) for line in lines} if value['scope'] == 'all' else {str(i) for i in ids}
+        if not isinstance(per_line, dict) or set(per_line) != expected_ids:
+            raise ValueError('Set a target price for every selected SKU.')
+        clean = {}
+        clean_amounts = {}
+        from backend.orders.policy import check_percent
+        by_id = {str(line['id']): line for line in lines}
+        for raw_id, raw_discount in per_line.items():
+            if amounts is not None:
+                discount_amount = Decimal(number(raw_discount, 2, maximum, False)) / 100
+                source = by_id[raw_id]
+                base = Decimal(source.get('catalog_original_price') or source['unit_price'])
+                pct = discount_amount / base * 100 if base else Decimal(0)
+                clean_amounts[raw_id] = format(discount_amount, '.2f')
+            else:
+                pct = Decimal(number(raw_discount, 6, Decimal('100'), False)) / 100
+            check_percent(pct)
+            clean[raw_id] = format(pct, '.6f').rstrip('0').rstrip('.')
+        value = {**value, 'line_percentages': clean}
+        if amounts is not None:
+            value['line_amounts'] = clean_amounts
+    return {**value, 'round_to_ten':value.get('round_to_ten',False),
+            'value': format(Decimal(scaled) / 100, '.2f')}
 
 
 def apply(lines, discount, convert_amount, currency):
@@ -49,8 +85,13 @@ def apply(lines, discount, convert_amount, currency):
     if discount['type']=='percent':
         from backend.orders.policy import check_percent
         check_percent(value)
-    def deduction(gross):
-        amount = (gross * value / 100).quantize(CENT, rounding=ROUND_HALF_UP) if discount['type'] == 'percent' else convert_amount(value)
+    def deduction(gross, line_id=None, quantity=1, source_currency=None):
+        pct = Decimal(discount.get('line_percentages', {}).get(str(line_id), discount['value']))
+        line_amount=discount.get('line_amounts',{}).get(str(line_id))
+        amount = (convert_amount(Decimal(line_amount),source_currency)*Decimal(quantity) if line_amount is not None
+                  else (gross * pct / 100).quantize(CENT, rounding=ROUND_HALF_UP) if discount.get('line_percentages') or discount['type'] == 'percent'
+                  else convert_amount(value) * Decimal(quantity) if discount['type'] == 'unit_amount'
+                  else convert_amount(value))
         from backend.orders.policy import check_reduction
         check_reduction(gross,gross-amount)
         if amount > gross:
@@ -71,12 +112,31 @@ def apply(lines, discount, convert_amount, currency):
                 amount = total_discount - allocated
             allocated += amount
         else:
-            amount = deduction(gross)
+            amount = deduction(gross, line['id'], line['quantity'],line.get('source_currency') or line['currency'])
         line['discount_amount'] = format(amount, '.2f')
         line['line_total'] = format(gross - amount, '.2f')
         line['net_unit_price'] = format((gross-amount)/Decimal(line['quantity']), '.8f')
         if discount['show_on_pi']:
-            label = discount['value'] + '%' if discount['type'] == 'percent' else currency + ' ' + format(amount, '.2f')
+            pct_label = discount.get('line_percentages', {}).get(str(line['id']), discount['value']) + '%'
+            unit_amount = discount.get('line_amounts', {}).get(str(line['id']))
+            label = ((line.get('source_currency') or currency) + ' ' + unit_amount + ' / unit' if unit_amount is not None
+                     else pct_label if discount['type'] == 'percent' else currency + ' ' + format(amount, '.2f'))
             line['discount_label'] = 'Discount: ' + label + ' (-' + format(amount, '.2f') + ')'
     line_discount = sum((Decimal(line['discount_amount']) for line in result), Decimal(0))
-    return result, Decimal(0), total_discount if discount['scope'] == 'total' else line_discount
+    if discount.get('round_to_ten'):
+        ten=Decimal('1E1')
+        for line in result:
+            line['policy_net_total']=line['line_total']
+            quantity=Decimal(line['quantity'])
+            rounded=(Decimal(line['line_total'])/quantity).quantize(ten,rounding=ROUND_HALF_UP)
+            final_total=rounded*quantity
+            line['line_total']=format(final_total,'.2f')
+            line['discount_amount']=format(Decimal(line['gross_total'])-final_total,'.2f')
+            line['net_unit_price']=format(rounded,'.2f')
+            if discount['show_on_pi'] and line.get('discount_label'):
+                amount=Decimal(line['discount_amount'])
+                sign='-' if amount>=0 else '+'
+                line['discount_label']=line['discount_label'].rsplit(' (',1)[0]+' ('+sign+format(abs(amount),'.2f')+')'
+        line_discount=sum((Decimal(line['discount_amount']) for line in result),Decimal(0))
+    return result, Decimal(0), (line_discount if discount.get('round_to_ten')
+        else total_discount if discount['scope'] == 'total' else line_discount)

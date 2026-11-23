@@ -104,6 +104,12 @@ def annexure_section(doc):
         discount_row[5] = cell(5, '-'+totals['summary_discount'], 'amount', accounting=True)
         rows.append(discount_row)
         heights.append(14.1)
+    if Decimal(totals['shipping']):
+        shipping_row = blanks()
+        shipping_row[4] = cell(4, 'Shipping charge')
+        shipping_row[5] = cell(5, totals['shipping'], 'amount', accounting=True, calculated='shipping')
+        rows.append(shipping_row)
+        heights.append(14.1)
     subtotal = blanks()
     subtotal[2] = cell(2, 'Total', 'bold_center')
     subtotal[3] = cell(3, quantity_summary(doc), 'bold_center', field='annexure_quantity', value=quantity_summary(doc), aria='Total quantity', calculated='annexure_quantity', auto_quantity=True)
@@ -116,12 +122,6 @@ def annexure_section(doc):
         bank_row[4] = cell(4, 'Bank charge')
         bank_row[5] = cell(5, totals['bank_charges'], 'amount', accounting=True, calculated='bank_charges')
         rows.append(bank_row)
-        heights.append(14.1)
-    if Decimal(totals['shipping']):
-        shipping_row = blanks()
-        shipping_row[4] = cell(4, 'Shipping charge')
-        shipping_row[5] = cell(5, totals['shipping'], 'amount', accounting=True, calculated='shipping')
-        rows.append(shipping_row)
         heights.append(14.1)
     if Decimal(totals['tax']):
         tax_row = blanks()

@@ -193,7 +193,7 @@ def prepare(state, user, currency, rate, bulk_description=None):
         except Exception as error:raise ValueError('The quotation exchange rate is unavailable. Try again shortly.') from error
     totals = calculate(state,currency,rate,tax)
     order = deepcopy(state['order'])
-    order['delivery_terms'] = 'DAP'
+    order['delivery_terms'] = order.get('delivery_terms') if order.get('delivery_terms') in ('DAP', 'EXW') else 'DAP'
     order['payment_terms'] = order['payment_terms'] or company['payment_terms'][currency]
     destination = state['delivery'] or {}
     consignee = destination.get('consignee_text',party_block(destination.get('consignee'),destination.get('shipping_address')))
@@ -303,7 +303,7 @@ def edit(document, edits, *, allow_pi_reference=False):
                       'bank_charges':format(Decimal(bank_minor)/100,'.2f')},
              'lines':[{**line,'currency':doc['currency']} for line in lines]}
     discount = state['order'].get('discount')
-    if discount and discount['type'] == 'amount':
+    if discount and discount['type'] in ('amount', 'unit_amount'):
         discount = deepcopy(discount)
         source = doc['source_state']['order']['currency']
         if source != doc['currency']:
@@ -395,6 +395,13 @@ class PiDetailsRequired(ValueError):
         super().__init__('Complete these details before generating or downloading the PI PDF:\n' + '\n'.join('• ' + field for field in fields))
 
 
+class ExWorkCountryRequired(ValueError):
+    code='exwork_india_required'
+
+    def __init__(self):
+        super().__init__('Ex-work is only valid when the destination country is INDIA. Set the destination to INDIA or change Delivery Terms to DAP before generating the PI PDF or Excel file.')
+
+
 def missing_details(doc):
     missing = []
     reference = str(doc.get('reference', '')).strip()
@@ -431,6 +438,9 @@ def missing_details(doc):
 
 
 def validate_pdf_details(doc):
+    if (doc.get('order',{}).get('delivery_terms')=='EXW' and
+            str(doc.get('order',{}).get('destination','')).strip().upper()!='INDIA'):
+        raise ExWorkCountryRequired()
     # Contact/GST omissions are advisory; invoice identity and country still
     # gate exports. Keep missing_details complete for editor warnings.
     missing = [field for field in missing_details(doc)

@@ -70,6 +70,26 @@ def merge_export_words(model):
     return model
 
 
+def merge_delivery_terms_export(model):
+    """Keep the delivery term and destination together in exported files."""
+    for section in model['sections']:
+        for row in section['rows']:
+            term=next((cell for cell in row if cell.get('field')=='order.delivery_terms'),None)
+            destination=next((cell for cell in row if cell.get('field')=='order.destination'),None)
+            if term is None or destination is None:
+                continue
+            term_text=term.get('display_text',term['text'])
+            country=destination['text'].removeprefix('basis ').strip()
+            term['text']=' '.join((term_text.strip(),country)) if term.get('value')=='EXW' else ' '.join((term_text.strip(),destination['text'].strip()))
+            term['display_text']=term['text']
+            term['span']+=destination['span']
+            term.pop('field',None)
+            term.pop('label',None)
+            term.pop('value',None)
+            row.remove(destination)
+    return model
+
+
 def asset(doc,name):
     return BytesIO(base64.b64decode(doc['assets'][name]))
 
@@ -275,7 +295,7 @@ def clip_workbook_header(raw):
     return raw
 
 def fonts():
-    for regular,bold in ((Path('C:/Windows/Fonts/cambria.ttc'),Path('C:/Windows/Fonts/cambriab.ttf')),
+    for regular,bold in ((Path('C:/Windows/Fonts/times.ttf'),Path('C:/Windows/Fonts/timesbd.ttf')),
             (Path('/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf'),Path('/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf'))):
         if regular.is_file() and bold.is_file():
             with _font_lock:
@@ -323,7 +343,7 @@ def rich_required(sheet,row,col,value,cell_format,required_format):
 def pdf(doc):
     regular,bold=fonts()
     output=BytesIO();width,height=A4;margin=12*mm;usable=width-2*margin
-    model=merge_export_words(layout(doc));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
+    model=merge_delivery_terms_export(merge_export_words(layout(doc)));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
     def image(name,w):
         data=asset(doc,name)
         with PILImage.open(data) as im:h=w*im.height/im.width
@@ -365,7 +385,7 @@ def pdf(doc):
             content=content.replace(RETURN_POLICY_LABEL, f'<link href="{RETURN_POLICY_URL}" color="#0563C1">{RETURN_POLICY_LABEL}</link>')
         if cell.get('party') and cell.get('field') in ('delivery.consignee_text','delivery.buyer_text'):
             content=content.replace('*required','<font color="#dc2626">*required</font>')
-        if kind=='bank_title':content='<u>'+content+'</u>'
+        if kind=='bank_title':content='<u width="0.5">'+content+'</u>'
         return Paragraph(content,style)
     def physical_rows(rows):
         # ReportLab cannot split a very tall cell across merged columns. Split
@@ -485,7 +505,7 @@ def xlsx(doc):
     sheet=book.add_worksheet('Proforma Invoice');sheet.hide_gridlines(2)
     sheet.ignore_errors({'number_stored_as_text':'A1:K1048576'})
     sheet.set_paper(9);sheet.set_portrait();sheet.fit_to_pages(1,1 if len(doc['totals']['lines'])<=4 else 0);sheet.set_margins(.47,.47,.47,.47)
-    model=merge_export_words(layout(doc))
+    model=merge_delivery_terms_export(merge_export_words(layout(doc)))
     for index,width in enumerate(model['widths']):sheet.set_column(index,index,width)
     formats={};format_values={}
     symbol=currency_symbol(doc['currency'])

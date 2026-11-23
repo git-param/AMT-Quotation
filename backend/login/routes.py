@@ -98,7 +98,7 @@ def api_me():
 
 
 @bp.route('/api/change-password', methods=['POST'])
-@permission_required('account.self')
+@permission_required(None)
 def api_change_password():
     """Preserve the existing password change and session behavior."""
     data = request.get_json(silent=True) or {}

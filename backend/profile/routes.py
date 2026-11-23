@@ -5,7 +5,7 @@ import sqlite3
 
 from flask import Blueprint, jsonify, request, send_file, session
 
-from backend.common.auth import ROLE_LABELS, get_current_user, permission_required
+from backend.common.auth import ROLE_LABELS, authenticated_required, get_current_user
 from backend.config import FRONTEND_DIR
 from backend.database import get_db
 from backend.security.audit import record_action
@@ -14,13 +14,13 @@ bp = Blueprint('profile', __name__)
 
 
 @bp.get('/profile')
-@permission_required('account.self')
+@authenticated_required
 def page():
     return send_file(str(FRONTEND_DIR / 'profile' / 'profile.html'))
 
 
 @bp.get('/api/profile')
-@permission_required('account.self')
+@authenticated_required
 def details():
     """Return only the signed-in user's own profile and organizational labels."""
     user = get_current_user()
@@ -38,7 +38,7 @@ def details():
 
 
 @bp.put('/api/profile')
-@permission_required('account.self')
+@authenticated_required
 def update():
     """Users may edit contact details and photo, never their managed team fields."""
     data = request.get_json(silent=True) or {}

@@ -18,7 +18,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, Image, LongTable, PageBreak, NextPageTemplate
 
-from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, FullWidthKeepInFrame, legal_notice_pdf, merge_export_words
+from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, FullWidthKeepInFrame, legal_notice_pdf, merge_export_words, merge_delivery_terms_export
 from backend.orders.bulk_pi.layout import layout, terms, quantity_summary, annexure_section, ANNEXURE_WIDTHS, annexure_words, WIDTHS
 from backend.orders.terms_config import RETURN_POLICY_LABEL, RETURN_POLICY_URL
 
@@ -34,7 +34,7 @@ def clip_workbook_header(raw):
 def pdf(doc):
     regular,bold=fonts()
     output=BytesIO();width,height=A4;margin=12*mm;usable=width-2*margin
-    model=merge_export_words(layout(doc));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
+    model=merge_delivery_terms_export(merge_export_words(layout(doc)));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
     def image(name,w):
         data=asset(doc,name)
         with PILImage.open(data) as im:h=w*im.height/im.width
@@ -96,7 +96,7 @@ def pdf(doc):
         if cell.get('annexure'):
             face=annex_bold if is_bold else annex_regular
             size=12*annexure_scale
-            if kind=='annexure_title':face='Helvetica-Bold'
+            if kind=='annexure_title':face=bold
         if cell.get('total_cell'):alignment=1
         if cell.get('nowrap'):
             size=min(size,available_width/max(pdfmetrics.stringWidth(line,face,1) for line in text.splitlines()))
@@ -125,7 +125,7 @@ def pdf(doc):
             content=content.replace(RETURN_POLICY_LABEL, f'<link href="{RETURN_POLICY_URL}" color="#0563C1">{RETURN_POLICY_LABEL}</link>')
         if cell.get('party') and cell.get('field') in ('delivery.consignee_text','delivery.buyer_text'):
             content=content.replace('*required','<font color="#dc2626">*required</font>')
-        if kind=='bank_title':content='<u>'+content+'</u>'
+        if kind=='bank_title':content='<u width="0.5">'+content+'</u>'
         return Paragraph(content,style)
     def physical_rows(rows,section_columns):
         # ReportLab cannot split a very tall cell across merged columns. Split
@@ -249,7 +249,7 @@ def xlsx(doc):
     sheet=book.add_worksheet('Proforma Invoice');sheet.hide_gridlines(2)
     sheet.ignore_errors({'number_stored_as_text':'A1:K1048576'})
     sheet.set_paper(9);sheet.set_portrait();sheet.fit_to_pages(1,1);sheet.set_margins(.47,.47,.47,.47)
-    model=merge_export_words(layout(doc))
+    model=merge_delivery_terms_export(merge_export_words(layout(doc)))
     for index,width in enumerate(model['widths']):sheet.set_column(index,index,width)
     formats={};format_values={}
     symbol=currency_symbol(doc['currency'])

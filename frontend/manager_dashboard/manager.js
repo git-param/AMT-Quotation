@@ -392,7 +392,9 @@ async function loadUsers() {
   renderActiveUsers();
   renderUserRows(document.getElementById('inactiveUsersList'), _users.filter(user => !user.is_active), 'No inactive users.', 4);
   document.getElementById('inactiveUserCount').textContent = String(_users.filter(user => !user.is_active).length);
-  document.getElementById('resetUserId').replaceChildren(..._users.map(u => new Option(u.username, u.id)));
+  document.getElementById('resetUserId').replaceChildren(..._users
+    .filter(user => user.is_active)
+    .map(user => new Option(user.username, user.id)));
   return true;
 }
 
@@ -641,7 +643,7 @@ async function addUser() {
   msg.className  = 'msg';
 
   if (!username || !password) { showMsg(msg, 'Username and password are required', false); return; }
-  if (password.length < 12) { showMsg(msg, 'Password must be at least 12 characters', false); return; }
+  if (password.length < 8) { showMsg(msg, 'Password must be at least 8 characters', false); return; }
   if (!department) { showMsg(msg, 'Department is required', false); document.getElementById('newDepartment').focus(); return; }
   if (department.length > 100) { showMsg(msg, 'Department must be 100 characters or fewer', false); return; }
   let phone;
@@ -687,7 +689,7 @@ async function resetPassword() {
   const msg      = document.getElementById('resetMsg');
   msg.className  = 'msg';
 
-  if (!password || password.length < 12) { showMsg(msg, 'Password must be at least 12 characters', false); return; }
+  if (!password || password.length < 8) { showMsg(msg, 'Password must be at least 8 characters', false); return; }
 
   const resp = await fetch(`/api/manager/users/${uid}/reset-password`, {
     method: 'POST', headers: {'Content-Type':'application/json'},

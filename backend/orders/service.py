@@ -28,7 +28,7 @@ def pi_line_requirements(lines):
             for line in lines if not line.get('hsn_code') or not line.get('item_condition')]
 
 
-def order_line(data, existing=None):
+def order_line(data, existing=None, allow_description_edit=False):
     """Extend established decimal line validation with commercial fields."""
     extra = {'hsn_code': 20, 'item_condition': 100, 'uom': 30,
              'catalog_original_price': 30, 'catalog_sale_price': 30}
@@ -58,7 +58,7 @@ def order_line(data, existing=None):
     if existing is not None and has_request_context():
         from backend.common.auth import get_current_user
         from backend.orders.policy import check_line_edit
-        check_line_edit(values,existing,get_current_user())
+        check_line_edit(values,existing,get_current_user(),allow_description_edit=allow_description_edit)
     return values
 
 
@@ -98,7 +98,8 @@ def header(data, existing=None):
         'delivery_terms':'DAP','delivery_time':'4 to 6 business days','dispatch_method':'DHL/Fedex/Aramex'}
     values = {key: text(data.get(key, old.get(key, '')), limit, key)
               for key, limit in FIELDS.items() if key not in ('shipping_charges', 'bank_charges')}
-    values['delivery_terms'] = 'DAP'
+    if values['delivery_terms'] not in ('DAP', 'EXW'):
+        raise ValueError('Choose DAP or Ex-work delivery terms.')
     values['shipping_minor'] = number(data.get('shipping_charges', format(
         Decimal(old.get('shipping_minor', 0)) / 100, '.2f')), 2,
         Decimal('999999999.99'))
@@ -246,6 +247,17 @@ def details(connection, order):
         'SELECT id, reference, currency, created_at, workbook_format, '
         '(pdf IS NOT NULL) AS has_pdf FROM order_invoices '
         'WHERE order_id = ? AND deleted_at IS NULL ORDER BY id DESC', (order['id'],))]
+    for invoice in invoices:
+        invoice['versions'] = [dict(row) for row in connection.execute(
+            'SELECT id AS version_id,version_no,currency,created_at,workbook_format,'
+            '(pdf IS NOT NULL) AS has_pdf FROM order_invoice_versions '
+            'WHERE invoice_id=? ORDER BY version_no', (invoice['id'],))]
+        if not invoice['versions']:
+            invoice['versions'] = [{
+                'version_id': None, 'version_no': 1, 'currency': invoice['currency'],
+                'created_at': invoice['created_at'], 'workbook_format': invoice['workbook_format'],
+                'has_pdf': invoice['has_pdf'],
+            }]
     legacy_review = []
     if order['reference'] == 'LEGACY-ENQ-' + str(order['enquiry_id']):
         legacy_review = [serialize(row) for row in connection.execute(

@@ -51,7 +51,7 @@ def check_percent(value, connection=None):
         raise DiscountLimitError(f'Discount exceeds the administrator limit of {limit}%.')
 
 
-def check_line_edit(values, existing, user, connection=None):
+def check_line_edit(values, existing, user, connection=None, allow_description_edit=False):
     old = dict(existing)
     if values.get('manual_entry', old.get('manual_entry', 0)) != old.get('manual_entry', 0):
         raise ValueError('The SKU source cannot be changed after creation.')
@@ -76,7 +76,9 @@ def check_line_edit(values, existing, user, connection=None):
                         sku=old['sku'], connection=connection)
 
     if not old.get('manual_entry') and not can_edit_catalog(user):
-        fields = ('sku', 'description', 'unit_price_minor', 'currency', 'hsn_code', 'item_condition')
+        fields = ('sku', 'unit_price_minor', 'currency', 'hsn_code', 'item_condition')
+        if not allow_description_edit:
+            fields += ('description',)
         if any(key in values and values[key] != old.get(key) for key in fields):
             raise ValueError('Only Admins and Sales TLs can edit lookup SKU details. You can change quantity and UoM.')
 
@@ -105,7 +107,7 @@ def check_preview_edits(document, edits, user):
                 pass
 
         if not source.get('manual_entry') and not can_edit_catalog(user):
-            for key in ('sku','description','unit_price','hsn_code','item_condition'):
+            for key in ('sku','unit_price','hsn_code','item_condition'):
                 same=str(change.get(key,original[key]))==str(original[key])
                 if key=='unit_price' and key in change:
                     try:same=Decimal(str(change[key]))==Decimal(str(original[key]))
@@ -120,7 +122,7 @@ def check_document_discount(document):
     lines=document['totals']['lines']
     for line in lines:
         base=Decimal(str(line.get('policy_base_price',line['unit_price'])))*Decimal(line['quantity'])
-        check_reduction(base,Decimal(line['line_total']),sku=line['sku'])
+        check_reduction(base,Decimal(line.get('policy_net_total',line['line_total'])),sku=line['sku'])
     summary=Decimal(document['totals'].get('summary_discount','0'))
     if summary:
         base=sum((Decimal(str(line.get('policy_base_price',line['unit_price'])))*Decimal(line['quantity']) for line in lines),Decimal(0))

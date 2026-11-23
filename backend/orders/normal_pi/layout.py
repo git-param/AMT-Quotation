@@ -95,15 +95,26 @@ def layout(doc):
     order,total=doc['order'],doc['totals']
     seller=list(doc['company']['seller'])
     office_addresses=list(doc['company'].get('office_addresses', []))
+    prepared_label='Prepared By: '+doc['prepared_by']
+    prepared_length=len(prepared_label)
+    metadata_label_span=2 if prepared_length<=24 else 3 if prepared_length<=34 else 4
+    metadata_value_span=6-metadata_label_span
+    metadata_value_col=5+metadata_label_span
+    destination_prefix=' ' if order['delivery_terms']=='EXW' and order['destination'].strip().upper()=='INDIA' else 'basis '
+    destination_cell=editable(metadata_value_col,metadata_value_span,destination_prefix,order['destination'],'order.destination',aria='Destination country')
+    if order['delivery_terms']=='EXW' and order['destination'].strip().upper()=='INDIA':
+        destination_cell['display_text']=order['destination']
     date_parts=re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})',doc['date'])
     date_display='/'.join((date_parts[3],date_parts[2],date_parts[1])) if date_parts else doc['date']
     metadata=[
-        [c(5,2,'Proforma Invoice No:'),editable(7,4,'',doc['reference'],'order.pi_reference','bold',aria='Proforma Invoice No.')],
-        [c(5,2,'Proforma Invoice Date:','date_label'),editable(7,4,'',doc['date'],'date',type='date',aria='Proforma Invoice Date',display_text=date_display)],
-        [c(5,2,'Purchase Order:'),editable(7,4,'',order['po_reference'],'order.po_reference',aria='Purchase Order')],
-        [c(5,2,'Prepared By: '+doc['prepared_by']),editable(7,4,'Tel: ',doc.get('prepared_phone',''),'prepared_phone',type='tel',aria='Tel')],
+        [c(5,metadata_label_span,'Proforma Invoice No:'),editable(metadata_value_col,metadata_value_span,'',doc['reference'],'order.pi_reference','bold',aria='Proforma Invoice No.')],
+        [c(5,metadata_label_span,'Proforma Invoice Date:','date_label'),editable(metadata_value_col,metadata_value_span,'',doc['date'],'date',type='date',aria='Proforma Invoice Date',display_text=date_display)],
+        [c(5,metadata_label_span,'Purchase Order:'),editable(metadata_value_col,metadata_value_span,'',order['po_reference'],'order.po_reference',aria='Purchase Order')],
+        [c(5,metadata_label_span,prepared_label,nowrap=True),editable(metadata_value_col,metadata_value_span,'Tel: ',doc.get('prepared_phone',''),'prepared_phone',type='tel',aria='Tel')],
         [editable(5,6,'Payment Terms: ',order['payment_terms'],'order.payment_terms','bold',line_top=True)],
-        [editable(5,6,'Delivery Terms: DAP basis ',order['destination'],'order.destination',aria='DAP basis country')]]
+        [dict(editable(5,metadata_label_span,'Delivery Terms: ',order['delivery_terms'],'order.delivery_terms',options=[('DAP','DAP'),('EXW','Ex-work')],aria='Delivery terms'),
+              display_text='Delivery Terms: '+('Ex-work' if order['delivery_terms']=='EXW' else order['delivery_terms'])),
+         destination_cell]]
     header=[]
     for index in range(7):
         left=c(0,5,'Supplier','bold') if index==0 else c(0,5,seller[index-1] if index<=len(seller) else '')
@@ -180,6 +191,11 @@ def layout(doc):
                 summaries.insert(-1,(editable(9,2,'',total['bank_charges'],'bank_charges','amount',type='number',calculated='bank_charges'),'Bank Charges'))
         else:
             summaries.insert(0, discount)
+    shipping_index=next((index for index,item in enumerate(summaries) if item[1]=='Shipping'),None)
+    subtotal_index=next((index for index,item in enumerate(summaries)
+                         if item[1] in ('Sub Total','Goods Subtotal','Net Subtotal')),None)
+    if shipping_index is not None and subtotal_index is not None and shipping_index>subtotal_index:
+        summaries.insert(subtotal_index,summaries.pop(shipping_index))
     if Decimal(total['tax_rate']):summaries.append((c(9,2,total['tax'],'amount',numeric=True,calculated='tax'),tax_label))
     count=max(len(bank),len(summaries)+1)
     bank_rows=[]
