@@ -18,7 +18,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, Image, LongTable, PageBreak, NextPageTemplate
 
-from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, legal_notice_pdf, merge_export_words, merge_delivery_terms_export, ensure_export_gst, place_export_gst
+from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, legal_notice_pdf, merge_export_words, merge_delivery_terms_export, ensure_export_gst, place_export_gst, excel_number
 from backend.orders.bulk_pi.layout import layout, terms, quantity_summary, annexure_section, ANNEXURE_WIDTHS, annexure_words, WIDTHS
 from backend.orders.terms_config import RETURN_POLICY_LABEL, RETURN_POLICY_URL
 
@@ -92,6 +92,11 @@ def pdf(doc):
             size=12*annexure_scale
             if kind=='annexure_title':face=bold
         if cell.get('total_cell'):alignment=1
+        if (cell.get('field') or '').endswith('.item_condition'):
+            # Shrink a word such as 'Refurbished' only when the narrow column
+            # would otherwise break it in the middle.
+            widest=max((pdfmetrics.stringWidth(word,face,size) for word in text.split()),default=0)
+            if widest>available_width-.5:size=max(5,size*(available_width-.5)/widest)
         style=ParagraphStyle('cell',fontName=face,fontSize=size,
             leading=size+2,alignment=alignment,textColor=colors.red if kind=='warning' else colors.black)
         if cell.get('accounting') and not cell.get('total_cell'):
@@ -266,7 +271,7 @@ def xlsx(doc):
         if 'amount' in kind:values.update(align='center',num_format='"'+symbol+'" #,##0.00')
         format_values[kind]=values
         formats[kind]=book.add_format(values)
-    required_format=book.add_format({'font_color':'#dc2626'})
+    required_format=book.add_format({**format_values[''],'font_color':'#dc2626'})
     def image(name,row,col,w,h,x_offset=4,y_offset=3):
         data=asset(doc,name)
         with PILImage.open(data) as im:
@@ -334,7 +339,7 @@ def xlsx(doc):
                     if cell['span']>1:sheet.merge_range(row_index,col,row_index,end,'',fmt)
                     if number:
                         decimal=Decimal(cell['text'])
-                        if len(decimal.as_tuple().digits)<=15:sheet.write_number(row_index,col,float(decimal),fmt)
+                        if excel_number(decimal) is not None:sheet.write_number(row_index,col,excel_number(decimal),fmt)
                         else:sheet.write_string(row_index,col,symbol+' '+cell['text'],fmt)
                     elif cell.get('party') and cell.get('field') in ('delivery.consignee_text','delivery.buyer_text'):
                         rich_required(sheet,row_index,col,value,fmt,required_format)

@@ -6,7 +6,7 @@ is a layout definition only; it never opens a workbook or changes PI amounts.
 from decimal import Decimal
 import re
 from backend.orders.locations import party_parts, address_only, COUNTRIES, party_country, gst_number, with_gst
-from backend.orders.contact_markers import add_required
+from backend.orders.contact_markers import add_required, order_contacts
 from backend.orders.terms_config import TERMS_BY_CURRENCY, RETURN_POLICY_TEXT, RETURN_POLICY_LABEL
 
 WIDTHS = [5,15.85546875,19.5703125,11.7109375,14.42578125,
@@ -95,6 +95,10 @@ def layout(doc):
     if (order.get('destination','').strip().upper()=='INDIA' and not gst_number(consignee_text)
             and not gst_number(doc['delivery']['buyer_text'])):
         consignee_text=with_gst(consignee_text,'*required')
+    countries={*COUNTRIES,'INDIA',order.get('destination','')}
+    consignee_text=order_contacts(consignee_text,countries)
+    buyer_text=order_contacts(doc['delivery']['buyer_text'],countries)
+    notify_text=order_contacts(doc['delivery']['notify_text'],countries)
     seller=list(doc['company']['seller'])
     office_addresses=list(doc['company'].get('office_addresses', []))
     prepared_label='Prepared By: '+doc['prepared_by']
@@ -134,9 +138,9 @@ def layout(doc):
     parties=[
         [c(0,5,'Consignee','bold'),c(5,6,'Buyer Details','bold')],
         [party_cell(0,5,consignee_text,'delivery.consignee_text',editor_rows=3),
-         party_cell(5,6,doc['delivery']['buyer_text'],'delivery.buyer_text')],
+         party_cell(5,6,buyer_text,'delivery.buyer_text')],
         [c(0,5,'',placeholder=True),c(5,6,'Notify Details','bold',line_top=True)],
-        [c(0,5,'',placeholder=True),party_cell(5,6,doc['delivery']['notify_text'],'delivery.notify_text')]]
+        [c(0,5,'',placeholder=True),party_cell(5,6,notify_text,'delivery.notify_text')]]
     primary,secondary=party_parts(consignee_text,doc.get('order',{}).get('destination',''))
     parties[1][0]['text']=primary
     parties[1][0]['bottom_contacts']=True
