@@ -51,7 +51,16 @@ def parse_block(value, country=''):
             party[key] = content.replace('*required', '').strip() if key == 'phone' else ('' if '*required' in content else content)
         else:
             location.append(line)
-    party['email'] = email(party['email'])
+    raw_emails = party['email']
+    if raw_emails:
+        addresses = [address.strip() for address in raw_emails.split(',')]
+        if any(not address for address in addresses):
+            raise ValueError('Enter consignee emails separated by commas.')
+        if len(addresses) > 2:
+            raise ValueError('Enter at most two consignee emails, separated by a comma.')
+        party['email'] = ', '.join(email(address) for address in addresses)
+    else:
+        party['email'] = ''
     party['phone'] = '' if party['phone'] in CALLING_CODES.values() or (
         unfinished_phone and len(re.sub(r'\D', '', party['phone'])) < 7) else phone(party['phone'])
     for key in ('pic', 'gst_number'):
