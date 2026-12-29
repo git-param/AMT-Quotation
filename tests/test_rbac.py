@@ -35,6 +35,7 @@ class RBACTests(unittest.TestCase):
             from backend.manager_dashboard.routes import bp as manager_bp
             from backend.quotation_tool.routes import bp as quotation_bp
             from backend.quotation_tool.search_routes import bp as search_bp
+            from backend.audit.routes import bp as audit_bp
         self.app = Flask(__name__)
         self.app.config.update(
             TESTING=True, SECRET_KEY='test-only-signing-key'
@@ -46,7 +47,7 @@ class RBACTests(unittest.TestCase):
         from backend.enquiries.lines import bp as lines_bp
         for blueprint in (
                 login_bp, manager_bp, quotation_bp, search_bp, sources_bp,
-                leads_bp, access_bp, enquiries_bp, lines_bp):
+                leads_bp, access_bp, enquiries_bp, lines_bp, audit_bp):
             self.app.register_blueprint(blueprint)
         self.client = self.app.test_client()
         self.ids = {}
@@ -174,6 +175,29 @@ class RBACTests(unittest.TestCase):
                 self.client.get('/api/manager/users').status_code,
                 200 if administration else 403,
             )
+
+    def test_quotation_copies_has_its_own_role_permission(self):
+        self.session_as('admin')
+        self.assertIn('quotation_copies.view',
+                      self.client.get('/api/me').json['permissions'])
+        self.assertEqual(self.client.get('/quotation-copies').status_code, 200)
+        self.assertEqual(self.client.get('/api/quotation-copies').status_code, 200)
+
+        self.session_as('sales_executive')
+        self.assertEqual(self.client.get('/quotation-copies').status_code, 403)
+        self.assertEqual(self.client.get('/api/quotation-copies').status_code, 403)
+
+        connection = database.get_db()
+        try:
+            with connection:
+                connection.execute(
+                    "INSERT INTO role_permissions(role_code, permission_code) "
+                    "VALUES ('sales_executive', 'quotation_copies.view')"
+                )
+        finally:
+            connection.close()
+        self.assertEqual(self.client.get('/quotation-copies').status_code, 200)
+        self.assertEqual(self.client.get('/api/quotation-copies').status_code, 200)
 
     def test_non_admin_cannot_mutate_users(self):
         for role in ('user', 'sales_executive', 'sales_tl'):
@@ -448,7 +472,7 @@ class RBACTests(unittest.TestCase):
 
     def test_quotation_lookup_and_rate_keep_existing_response_format(self):
         self.session_as('sales_executive')
-        product = {'found': True, 'sku': '001', 'price': 25.0, 'qty': 3}
+        product = {'found': True, 'sku': '001', 'price': 25.0, 'Quantity': 3}
         with patch('backend.quotation_tool.routes.fetch_sku',
                    return_value=product) as lookup, \
                 patch('backend.quotation_tool.routes.threading.Thread'):

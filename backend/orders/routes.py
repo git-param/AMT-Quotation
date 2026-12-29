@@ -11,6 +11,7 @@ from backend.common.auth import authenticated_required, get_current_user
 from backend.config import FRONTEND_DIR
 from backend.database import get_db
 from backend.settings import user_pi_defaults
+from backend.security.audit import record_action
 from backend.enquiries.lines import serialize
 from backend.enquiries.routes import editable_client, read_enquiry
 from backend.orders.service import (
@@ -116,7 +117,7 @@ def change_order_status(order_id):
         user = get_current_user()
         order = read_order(connection, user, order_id)
         if not order:
-            return jsonify(error='Order not found.'), 404
+            return jsonify(error='PI not found.'), 404
         if not order['can_edit']:
             return jsonify(error='Client access is read-only.'), 403
         data = request.get_json(silent=True)
@@ -146,7 +147,7 @@ def order_detail(order_id):
         connection.execute('BEGIN')
         order = read_order(connection, get_current_user(), order_id)
         if not order:
-            return jsonify(error='Order not found.'), 404
+            return jsonify(error='PI not found.'), 404
         result = details(connection, order)
         result['pi_defaults'] = user_pi_defaults(connection, order['created_by'])
         result['revisions'] = [dict(row, snapshot=json.loads(
@@ -170,17 +171,26 @@ def delete_order(order_id):
         connection.execute('BEGIN IMMEDIATE')
         user=get_current_user()
         order=read_order(connection,user,order_id)
-        if not order:return jsonify(error='Order not found.'),404
-        if not order['can_delete_order']:return jsonify(error='Order deletion is not permitted.'),403
+        if not order:return jsonify(error='PI not found.'),404
+        if not order['can_delete_order']:return jsonify(error='PI deletion is not permitted.'),403
         snapshot=details(connection,order)
-        connection.execute("UPDATE client_orders SET deleted_by=?,deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
-            (user['id'],user['id'],order_id))
-        deleted_at=connection.execute('SELECT deleted_at FROM client_orders WHERE id=?',(order_id,)).fetchone()[0]
-        connection.execute('INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) '
-            "VALUES(?,?,'order_delete','order',?,?)",(user['id'],user['username'],str(order_id),json.dumps({
-                'reference':order['reference'],'client_id':order['client_id'],'deleted_at':deleted_at,'snapshot':snapshot})))
+        deleted_at=connection.execute("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')").fetchone()[0]
+        record_action('order_delete', 'order', order_id,
+                      {'reference': order['reference'], 'client_id': order['client_id'],
+                       'deleted_at': deleted_at, 'snapshot': snapshot},
+                      actor=user, connection=connection)
+        # A deleted PI must release its number. Remove dependent snapshots and
+        # generated artifacts in FK order; the audit event above retains a log.
+        connection.execute('DELETE FROM order_invoice_versions WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM invoice_previews WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_invoices WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_legacy_line_reviews WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_delivery_versions WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_revisions WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_sku_lines WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM client_orders WHERE id=?',(order_id,))
         connection.commit()
-        return jsonify(message='Order deleted. History and deletion log retained.')
+        return jsonify(message='PI and its saved records deleted. The deletion audit log was retained.')
     finally:connection.rollback();connection.close()
 
 
@@ -220,12 +230,15 @@ def save_order(order_id=None):
             raise ValueError('Provide a JSON object.')
         old = read_order(connection, user, order_id) if order_id else None
         if order_id and not old:
-            return jsonify(error='Order not found.'), 404
+            return jsonify(error='PI not found.'), 404
         if old and not old['can_edit']:
             return jsonify(error='Client access is read-only.'), 403
         if old:
             values = header({key: value for key, value in data.items()
                              if key != 'delivery'}, old)
+            if (values['pi_reference'] != old['pi_reference']
+                    and user['role'] not in ('admin', 'manager', 'sales_tl')):
+                return jsonify(error='Only managers and Sales TLs can edit the PI number.'), 403
             client_id = old['client_id']
         else:
             enquiry_id = data.get('enquiry_id')
@@ -257,6 +270,9 @@ def save_order(order_id=None):
             values = header({key: value for key, value in data.items()
                              if key not in ('client_id', 'enquiry_id', 'delivery', 'lines',
                                             'source_line_ids')})
+            if ('pi_reference' in data and values['pi_reference']
+                    and user['role'] not in ('admin', 'manager', 'sales_tl')):
+                return jsonify(error='Only managers and Sales TLs can set the PI number.'), 403
             if 'pi_reference' not in data:
                 prefix = user_pi_defaults(connection, user['id'])['pi_prefix']
                 if prefix:
@@ -321,6 +337,8 @@ def save_order(order_id=None):
             if not state['delivery']:
                 raise ValueError('Complete delivery details before confirming an order.')
             delivery(connection, client, {}, state['delivery'], destination=values['destination'])
+        from backend.orders.service import validate_order_pricing
+        validate_order_pricing(connection,order_id,user)
         record_revision(connection, order_id, user,
                         'edit' if old else 'create')
         result = details(connection, read_order(connection, user, order_id))
@@ -353,7 +371,7 @@ def order_lines(order_id, line_id=None):
             return jsonify(error='Not logged in'), 401
         order = read_order(connection, user, order_id)
         if not order:
-            return jsonify(error='Order not found.'), 404
+            return jsonify(error='PI not found.'), 404
         row = None
         if line_id is not None:
             row = connection.execute(
@@ -361,7 +379,7 @@ def order_lines(order_id, line_id=None):
                 (line_id, order_id),
             ).fetchone()
             if not row:
-                return jsonify(error='Order line not found.'), 404
+                return jsonify(error='PI line not found.'), 404
         if request.method == 'GET':
             return jsonify(line=serialize(row)) if row else jsonify(
                 details(connection, order))
@@ -371,7 +389,7 @@ def order_lines(order_id, line_id=None):
             return jsonify(error='Active order line not found.'), 404
         data = request.get_json(silent=True)
         if request.method == 'DELETE':
-            if not order['can_delete']:
+            if not order['can_delete_line']:
                 return jsonify(error='SKU deletion is not permitted.'), 403
             connection.execute(
                 'UPDATE order_sku_lines SET is_active = 0, updated_by = ?, '
@@ -381,18 +399,19 @@ def order_lines(order_id, line_id=None):
             )
             action = 'line_remove'
         elif request.method == 'PUT':
-            values = order_line(data, row)
+            values = order_line(data, row, allow_description_edit=True)
             if values['sku'].strip().lower()!=row['sku'].strip().lower() and connection.execute(
                     'SELECT 1 FROM order_sku_lines WHERE order_id=? AND id!=? '
                     'AND trim(sku)=? COLLATE NOCASE AND is_active=1',
                     (order_id,line_id,values['sku'].strip())).fetchone():
                 raise ValueError(f"SKU {values['sku']} is already in the draft. "
                                  'Increase the quantity of the existing draft item instead.')
-            from decimal import Decimal
-            from backend.orders.catalog import validate_stock
-            existing_quantity=connection.execute('SELECT COALESCE(SUM(quantity_milli),0) FROM order_sku_lines WHERE order_id=? AND id!=? AND trim(sku)=? COLLATE NOCASE AND is_active=1',
-                (order_id,line_id,values['sku'])).fetchone()[0]
-            validate_stock(values['sku'],Decimal(existing_quantity+values['quantity_milli'])/1000)
+            if not row['manual_entry']:
+                from decimal import Decimal
+                from backend.orders.catalog import validate_stock
+                existing_quantity=connection.execute('SELECT COALESCE(SUM(quantity_milli),0) FROM order_sku_lines WHERE order_id=? AND id!=? AND trim(sku)=? COLLATE NOCASE AND is_active=1',
+                    (order_id,line_id,values['sku'])).fetchone()[0]
+                validate_stock(values['sku'],Decimal(existing_quantity+values['quantity_milli'])/1000)
             connection.execute(
                 'UPDATE order_sku_lines SET '
                 + ', '.join(key + ' = ?' for key in values)
@@ -421,6 +440,8 @@ def order_lines(order_id, line_id=None):
             "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
             (user['id'], order_id),
         )
+        from backend.orders.service import validate_order_pricing
+        validate_order_pricing(connection,order_id,user)
         record_revision(connection, order_id, user, action)
         result = details(connection, read_order(connection, user, order_id))
         connection.commit()
@@ -446,24 +467,70 @@ def save_discount(order_id):
         user = get_current_user()
         order = read_order(connection, user, order_id)
         if not order:
-            return jsonify(error='Order not found.'), 404
+            return jsonify(error='PI not found.'), 404
         if not order['can_edit']:
             return jsonify(error='Client access is read-only.'), 403
         state = details(connection, order)
         data = request.get_json(silent=True) if request.method == 'PUT' else None
         if request.method == 'PUT' and data is None:
             raise ValueError('Provide discount details.')
-        discount = validate(data, state['lines'])
+        if request.method == 'PUT' and data:
+            # Older orders have no catalog snapshot. Capture one for these
+            # lines when their first customer discount is saved.
+            missing = [line for line in state['lines']
+                       if line.get('catalog_original_price') is None
+                       and not line.get('manual_entry')]
+            if missing:
+                from backend.quotation_tool.shopify import fetch_skus_batch, get_inr_rate
+                from backend.common.currencies import configured_rates
+                try:
+                    products = fetch_skus_batch([line['sku'] for line in missing])
+                except Exception:
+                    products = {}
+                factors = {'USD': Decimal('1'), **{
+                    code: Decimal(str(value)) for code, value in
+                    configured_rates(connection).items() if value is not None}}
+                if 'INR' not in factors:
+                    quoted = get_inr_rate()
+                    if quoted is not None:
+                        factors['INR'] = Decimal(str(quoted))
+                for line in missing:
+                    product = products.get(line['sku'].strip().upper()) or {}
+                    original, sale = product.get('price'), product.get('sale_price')
+                    factor = factors.get(line['currency'])
+                    if original is None or factor is None:
+                        continue
+                    try:
+                        original = Decimal(str(original))
+                        sale = Decimal(str(sale)) if sale is not None else None
+                        if not original.is_finite() or original < 0:
+                            continue
+                        from decimal import ROUND_HALF_UP
+                        original = (original * factor).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+                        sale = ((sale * factor).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+                                if sale is not None and sale.is_finite() and sale >= 0
+                                else None)
+                        from backend.enquiries.lines import number
+                        original_minor = number(format(original, '.2f'), 2, Decimal('999999999.99'))
+                        sale_minor = (number(format(sale, '.2f'), 2, Decimal('999999999.99'))
+                                      if sale is not None else None)
+                        connection.execute(
+                            'UPDATE order_sku_lines SET catalog_original_price_minor=?, '
+                            'catalog_sale_price_minor=? WHERE id=? AND order_id=?',
+                            (original_minor, sale_minor, line['id'], order_id))
+                        line['catalog_original_price'] = format(original, '.2f')
+                        line['catalog_sale_price'] = format(sale, '.2f') if sale is not None else None
+                    except (ValueError, ArithmeticError):
+                        continue
+        from backend.common.currencies import configured_rates, conversion_rates
+        source_currencies = {line['currency'] for line in state['lines']}
+        needs_conversion = any(code != order['currency'] for code in source_currencies)
+        rates = (conversion_rates(source_currencies | {order['currency']}) if needs_conversion
+                 else {'USD': '1', **configured_rates(connection)})
+        discount = validate(data, state['lines'], rates)
         state['order']['discount'] = discount
         if discount:
-            rate = None
-            if any(line['currency'] != order['currency'] for line in state['lines']):
-                from backend.quotation_tool.shopify import get_inr_rate
-                quoted = get_inr_rate()
-                if quoted is None:
-                    raise ValueError('The quotation exchange rate is unavailable. Try again shortly.')
-                rate = format(Decimal(str(quoted)).quantize(Decimal('0.000001')), '.6f')
-            calculate(state, order['currency'], rate, Decimal(0))
+            calculate(state, order['currency'], rates if needs_conversion else None, Decimal(0))
         connection.execute('UPDATE client_orders SET discount_json=?, updated_by=?, '
             "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
             (json.dumps(discount), user['id'], order_id))
@@ -490,7 +557,7 @@ def save_commercial_details(order_id):
             return jsonify(error='Not logged in'), 401
         order = read_order(connection, user, order_id)
         if not order:
-            return jsonify(error='Order not found.'), 404
+            return jsonify(error='PI not found.'), 404
         if not order['can_edit']:
             return jsonify(error='Client access is read-only.'), 403
         data = request.get_json(silent=True)
@@ -555,7 +622,7 @@ def review_legacy_line(order_id, source_id):
         user = get_current_user()
         order = read_order(connection, user, order_id)
         if not order:
-            return jsonify(error='Order not found.'), 404
+            return jsonify(error='PI not found.'), 404
         if not order['can_edit']:
             return jsonify(error='Client access is read-only.'), 403
         data = request.get_json(silent=True)
@@ -570,10 +637,9 @@ def review_legacy_line(order_id, source_id):
         connection.execute('INSERT INTO order_legacy_line_reviews '
             '(order_id, source_line_id, replacement_line_id, reviewed_by) VALUES (?, ?, ?, ?)',
             (order_id, source_id, data['replacement_line_id'], user['id']))
-        connection.execute('INSERT INTO audit_logs (actor_user_id, actor_name, action, '
-            'entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?, ?)',
-            (user['id'], user['username'], 'legacy_quantity_review', 'order', str(order_id),
-             json.dumps({'source_line_id': source_id, **data})))
+        record_action('legacy_quantity_review', 'order', order_id,
+                      {'source_line_id': source_id, **data}, actor=user,
+                      connection=connection)
         record_revision(connection, order_id, user, 'edit')
         result = details(connection, read_order(connection, user, order_id))
         connection.commit()

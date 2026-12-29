@@ -1,4 +1,9 @@
 (() => {
+  document.getElementById('discountLimitForm').onsubmit=async event=>{
+    event.preventDefault();const status=document.getElementById('discountLimitMessage');
+    try{const response=await fetch('/api/pi-discount-limit',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({maximum_percent:document.getElementById('discountLimit').value})});const data=await response.json();if(!response.ok)throw new Error(data.error);status.textContent='Maximum discount saved.';status.className='';}
+    catch(error){status.textContent=error.message;status.className='error';}
+  };
   const form = document.getElementById('settingsForm');
   const input = document.getElementById('hsnCode');
   const save = document.getElementById('save');
@@ -18,8 +23,8 @@
     }
   }
   function showRates(data) {
-    const hasRates = ['INR','AED','GBP','EUR'].every(code => data.rates?.[code]);
-    for (const code of ['INR','AED','GBP','EUR']) {
+    const hasRates = ['INR','AED','GBP','EUR','SGD'].every(code => data.rates?.[code]);
+    for (const code of ['INR','AED','GBP','EUR','SGD']) {
       const value = data.rates?.[code];
       document.getElementById('rate'+code).textContent = value ? String(value) : 'Unavailable';
       document.getElementById('rateDate'+code).textContent = data.dates?.[code]
@@ -96,6 +101,30 @@
   };
   request().then(data => { input.value = data.hsn_code; save.disabled = false; })
     .catch(error => { message.className = 'error'; message.textContent = error.message; input.disabled = true; });
+
+  const piCounterSection = document.getElementById('piNumberCounterSection');
+  const piCounterForm = document.getElementById('piNumberCounterForm');
+  const piCounterInput = document.getElementById('piNumberLastUsed');
+  const piCounterButton = document.getElementById('savePiNumberCounter');
+  const piCounterMessage = document.getElementById('piNumberCounterMessage');
+  async function loadPiCounter() {
+    const response = await fetch('/api/pi-number-counter');
+    const data = await responseData(response, 'Unable to load the PI number sequence.');
+    if (!response.ok) throw new Error(data.error || 'Unable to load the PI number sequence.');
+    piCounterInput.value = data.last_used;
+  }
+  piCounterForm.onsubmit = async event => {
+    event.preventDefault(); piCounterButton.disabled = true;
+    try {
+      const response = await fetch('/api/pi-number-counter', {method:'PUT', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({last_used:Number(piCounterInput.value)})});
+      const data = await responseData(response, 'Unable to save the PI number sequence.');
+      if (!response.ok) throw new Error(data.error || 'Unable to save the PI number sequence.');
+      piCounterInput.value = data.last_used;
+      piCounterMessage.className = ''; piCounterMessage.textContent = 'PI number sequence saved.';
+    } catch (error) { piCounterMessage.className = 'error'; piCounterMessage.textContent = error.message; }
+    finally { piCounterButton.disabled = false; }
+  };
 
   const lookupForm = document.getElementById('skuLookupLimitForm');
   const lookupInput = document.getElementById('skuLookupLimit');
@@ -180,11 +209,18 @@
     fetch('/api/me').then(async response => { if (!response.ok) throw new Error('Unable to load permissions.'); return response.json(); }),
     departments(),
   ]).then(([user, data]) => {
+    if(['admin','manager'].includes(user.role)){
+      document.getElementById('discountLimitSection').hidden=false;
+      fetch('/api/pi-discount-limit').then(r=>r.json()).then(data=>{document.getElementById('discountLimit').value=data.maximum_percent;}).catch(error=>{document.getElementById('discountLimitMessage').textContent=error.message;});
+    }
     departmentForm.hidden = !user.permissions.includes('users.manage');
     prefixForm.hidden = !user.permissions.includes('users.manage');
-    document.getElementById('currencyRatesSection').hidden = !user.permissions.includes('users.manage');
+    piCounterSection.hidden = !user.permissions.includes('users.manage');
+    document.getElementById('currencyRatesSection').hidden = false;
+    document.getElementById('currencyRatesForm').hidden = !user.permissions.includes('users.manage');
     document.getElementById('skuLookupLimitSection').hidden = !user.permissions.includes('users.manage');
     if (user.permissions.includes('users.manage')) {
+      loadPiCounter().catch(error => { piCounterMessage.className = 'error'; piCounterMessage.textContent = error.message; piCounterButton.disabled = true; });
       fetch('/api/sku-lookup-limit').then(async response => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Unable to load SKU lookup limit.');

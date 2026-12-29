@@ -2,10 +2,10 @@
 import json
 from decimal import Decimal
 
-CURRENCIES = ('USD', 'INR', 'AED', 'GBP', 'EUR')
-SYMBOLS = {'USD': '$', 'INR': '₹', 'AED': 'AED', 'GBP': '£', 'EUR': '€'}
+CURRENCIES = ('USD', 'INR', 'AED', 'GBP', 'EUR', 'SGD')
+SYMBOLS = {'USD': '$', 'INR': '₹', 'AED': 'AED', 'GBP': '£', 'EUR': '€', 'SGD': 'S$'}
 UNITS = {'USD': ('US Dollars', 'Cents'), 'INR': ('Rupees', 'Paisa'),
-         'AED': ('UAE Dirhams', 'Fils'), 'GBP': ('Pounds Sterling', 'Pence'), 'EUR': ('Euros', 'Cents')}
+         'AED': ('UAE Dirhams', 'Fils'), 'GBP': ('Pounds Sterling', 'Pence'), 'EUR': ('Euros', 'Cents'), 'SGD': ('Singapore Dollars', 'Cents')}
 
 
 def currency_symbol(currency):

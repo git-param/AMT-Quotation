@@ -802,4 +802,382 @@ MIGRATIONS = (
         "INSERT INTO role_permissions(role_code,permission_code) VALUES "
         "('admin','devices.manage'),('manager','devices.manage')",
     )),
+    (33, 'order_bank_charges', (
+        'ALTER TABLE client_orders ADD COLUMN bank_charges_minor INTEGER NOT NULL DEFAULT 0 '
+        'CHECK (bank_charges_minor BETWEEN 0 AND 99999999999)',
+    )),
+    (34, 'manual_order_sku_entries', (
+        'ALTER TABLE order_sku_lines ADD COLUMN manual_entry INTEGER NOT NULL DEFAULT 0 '
+        'CHECK (manual_entry IN (0,1))',
+    )),
+    (35, 'order_catalog_price_snapshots', (
+        'ALTER TABLE order_sku_lines ADD COLUMN catalog_original_price_minor INTEGER '
+        'CHECK (catalog_original_price_minor BETWEEN 0 AND 99999999999)',
+        'ALTER TABLE order_sku_lines ADD COLUMN catalog_sale_price_minor INTEGER '
+        'CHECK (catalog_sale_price_minor BETWEEN 0 AND 99999999999)',
+    )),
+    (36, 'unified_audit_log', (
+        "ALTER TABLE audit_logs ADD COLUMN actor_role TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE audit_logs ADD COLUMN ip_address TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE security_events ADD COLUMN role TEXT NOT NULL DEFAULT ''",
+        "CREATE INDEX idx_audit_logs_action_time ON audit_logs(action,created_at)",
+        "INSERT INTO permissions(code,description) VALUES('audit.view','View audit activity')",
+        "INSERT INTO role_permissions(role_code,permission_code) "
+        "SELECT code,'audit.view' FROM roles WHERE code IN ('admin','manager')",
+    )),
+    (37, 'unified_audit_history_backfill', (
+        "UPDATE audit_logs SET actor_role=COALESCE((SELECT role FROM users "
+        "WHERE users.id=audit_logs.actor_user_id),'') WHERE actor_role=''",
+        "INSERT INTO audit_logs(actor_user_id,actor_name,actor_role,ip_address,action,entity_type,entity_id,details,created_at) "
+        "SELECT s.user_id,s.username,COALESCE(NULLIF(s.role,''),u.role,''),s.ip_address,"
+        "s.event_type,'security',CAST(s.user_id AS TEXT),s.details,s.created_at "
+        "FROM security_events s LEFT JOIN users u ON u.id=s.user_id",
+        "INSERT INTO audit_logs(actor_user_id,actor_name,actor_role,ip_address,action,entity_type,entity_id,details,created_at) "
+        "SELECT u.id,s.user_name,CASE WHEN s.user_name LIKE 'API%' THEN 'api' "
+        "ELSE COALESCE(u.role,'') END,COALESCE(s.user_ip,''),'sku_lookup',"
+        "'sku_lookup','',json_object('found',s.found_count,'not_found',s.not_found,"
+        "'sku_count',s.found_count+s.not_found),s.ts FROM search_logs s "
+        "LEFT JOIN users u ON u.username=s.user_name",
+        "INSERT INTO audit_logs(actor_user_id,actor_name,actor_role,ip_address,action,entity_type,entity_id,details,created_at) "
+        "SELECT u.id,c.user_name,CASE WHEN c.user_name LIKE 'API%' THEN 'api' "
+        "ELSE COALESCE(u.role,'') END,COALESCE(c.user_ip,''),'sku_copy',"
+        "'copy',c.copy_type,json_object('copy_type',c.copy_type,'sku_count',c.sku_count),c.ts "
+        "FROM copy_logs c LEFT JOIN users u ON u.username=c.user_name",
+    )),
+    (38, 'audit_log_retention_permission', (
+        "INSERT INTO permissions(code,description) VALUES('audit.delete','Delete older audit logs')",
+        "INSERT INTO role_permissions(role_code,permission_code) "
+        "SELECT code,'audit.delete' FROM roles WHERE code IN ('admin','manager')",
+    )),
+    (39, 'pi_discount_policy_baselines', (
+        'ALTER TABLE order_sku_lines ADD COLUMN policy_price_minor INTEGER',
+        'ALTER TABLE order_sku_lines ADD COLUMN policy_currency TEXT',
+        'UPDATE order_sku_lines SET policy_price_minor=unit_price_minor, policy_currency=currency',
+        "INSERT OR IGNORE INTO app_settings(key,value) VALUES('max_pi_discount_percent','0')",
+    )),
+    (40, 'multiple_sessions_per_user', (
+        "CREATE TABLE app_sessions_new ("
+        "id_hash TEXT PRIMARY KEY CHECK(length(id_hash)=64), "
+        "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+        "created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
+        "ip_address TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', "
+        "revoked_at TEXT, revoke_reason TEXT NOT NULL DEFAULT '')",
+        "INSERT INTO app_sessions_new(id_hash,user_id,created_at,last_seen_at,expires_at,"
+        "ip_address,user_agent,revoked_at,revoke_reason) "
+        "SELECT id_hash,user_id,created_at,last_seen_at,expires_at,"
+        "ip_address,user_agent,revoked_at,revoke_reason FROM app_sessions",
+        "DROP TABLE app_sessions",
+        "ALTER TABLE app_sessions_new RENAME TO app_sessions",
+        "CREATE INDEX idx_app_sessions_expiry ON app_sessions(expires_at)",
+    )),
+    (41, 'client_phone_and_country_defaults', (
+        "ALTER TABLE client_leads ADD COLUMN phone_country_code TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE client_leads ADD COLUMN phone_number TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE client_leads ADD COLUMN country TEXT NOT NULL DEFAULT ''",
+    )),
+    (42, 'configurable_roles_and_managers', (
+        "UPDATE users SET role='admin' WHERE role='manager'",
+        "UPDATE roles SET description='Team Manager' WHERE code='manager'",
+        "UPDATE roles SET description='Administrator' WHERE code='admin'",
+        "INSERT OR IGNORE INTO role_permissions(role_code,permission_code) "
+        "SELECT 'admin',permission_code FROM role_permissions WHERE role_code='manager'",
+        "DELETE FROM role_permissions WHERE role_code='manager'",
+        "INSERT OR IGNORE INTO role_permissions(role_code,permission_code) VALUES "
+        "('manager','quotation.use'),('manager','account.self'),"
+        "('manager','management.view'),('manager','users.manage'),"
+        "('manager','leads.view_team'),('manager','leads.share_manage'),"
+        "('manager','sources.manage'),('manager','settings.manage')",
+        "INSERT OR IGNORE INTO permissions(code,description) VALUES "
+        "('roles.manage','Manage roles and module permissions')",
+        "INSERT OR IGNORE INTO role_permissions(role_code,permission_code) VALUES('admin','roles.manage')",
+        "DELETE FROM role_permissions WHERE role_code='manager' AND permission_code IN ('devices.manage','audit.view','audit.delete')",
+        "INSERT OR IGNORE INTO role_permissions(role_code,permission_code) "
+        "SELECT 'admin',code FROM permissions WHERE code IN ('devices.manage','audit.view','audit.delete')",
+    )),
+    (43, 'user_profile_details', (
+        "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '' CHECK(length(email) <= 254)",
+        "ALTER TABLE users ADD COLUMN profile_photo TEXT NOT NULL DEFAULT ''",
+    )),
+    (44, 'unique_user_emails', (
+        "CREATE UNIQUE INDEX idx_users_email_unique ON users(email COLLATE NOCASE) WHERE trim(email) <> ''",
+    )),
+    (45, 'order_invoice_generation_versions', (
+        '''CREATE TABLE order_invoice_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_id INTEGER NOT NULL REFERENCES order_invoices(id) ON DELETE RESTRICT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            version_no INTEGER NOT NULL CHECK (version_no > 0),
+            reference TEXT NOT NULL,
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR')),
+            snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
+            workbook BLOB NOT NULL,
+            workbook_format TEXT NOT NULL CHECK (workbook_format IN ('xlsx','xlsm')),
+            pdf BLOB,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE(invoice_id, version_no)
+        )''',
+        'CREATE INDEX idx_invoice_versions_order ON order_invoice_versions(order_id, invoice_id, version_no)',
+    )),
+    (46, 'purge_soft_deleted_pi_records', (
+        'DELETE FROM order_invoice_versions WHERE invoice_id IN '
+        '(SELECT id FROM order_invoices WHERE deleted_at IS NOT NULL) OR order_id IN '
+        '(SELECT id FROM client_orders WHERE deleted_at IS NOT NULL)',
+        'DELETE FROM invoice_previews WHERE order_id IN '
+        '(SELECT id FROM client_orders WHERE deleted_at IS NOT NULL) OR issued_invoice_id IN '
+        '(SELECT id FROM order_invoices WHERE deleted_at IS NOT NULL)',
+        'DELETE FROM order_invoices WHERE deleted_at IS NOT NULL OR order_id IN '
+        '(SELECT id FROM client_orders WHERE deleted_at IS NOT NULL)',
+        'DELETE FROM order_legacy_line_reviews WHERE order_id IN '
+        '(SELECT id FROM client_orders WHERE deleted_at IS NOT NULL)',
+        'DELETE FROM order_delivery_versions WHERE order_id IN '
+        '(SELECT id FROM client_orders WHERE deleted_at IS NOT NULL)',
+        'DELETE FROM order_revisions WHERE order_id IN '
+        '(SELECT id FROM client_orders WHERE deleted_at IS NOT NULL)',
+        'DELETE FROM order_sku_lines WHERE order_id IN '
+        '(SELECT id FROM client_orders WHERE deleted_at IS NOT NULL)',
+        'DELETE FROM client_orders WHERE deleted_at IS NOT NULL',
+    )),
+    (47, 'ensure_extended_pi_currency_checks', (
+        'PRAGMA defer_foreign_keys = ON',
+        'CREATE TEMP TABLE pi_currency_sequences AS SELECT name,seq FROM sqlite_sequence '
+        "WHERE name IN ('client_orders','order_sku_lines','order_invoices','order_invoice_versions')",
+        '''CREATE TABLE client_orders_currency_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reference TEXT NOT NULL CHECK (length(trim(reference)) > 0),
+            client_id INTEGER NOT NULL REFERENCES client_leads(id) ON DELETE RESTRICT,
+            enquiry_id INTEGER,
+            order_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','confirmed','processing','dispatched','completed','cancelled')),
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR')),
+            po_reference TEXT NOT NULL DEFAULT '', pi_reference TEXT NOT NULL DEFAULT '',
+            pi_date TEXT NOT NULL DEFAULT '', payment_terms TEXT NOT NULL DEFAULT '',
+            delivery_terms TEXT NOT NULL DEFAULT '', delivery_time TEXT NOT NULL DEFAULT '',
+            dispatch_method TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            updated_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            destination TEXT NOT NULL DEFAULT '',
+            shipping_minor INTEGER NOT NULL DEFAULT 0 CHECK (shipping_minor BETWEEN 0 AND 99999999999),
+            deleted_at TEXT, deleted_by INTEGER REFERENCES users(id) ON DELETE RESTRICT,
+            discount_json TEXT,
+            bank_charges_minor INTEGER NOT NULL DEFAULT 0 CHECK (bank_charges_minor BETWEEN 0 AND 99999999999),
+            FOREIGN KEY (enquiry_id,client_id) REFERENCES client_enquiries(id,client_id) ON DELETE RESTRICT
+        )''',
+        'INSERT INTO client_orders_currency_new SELECT * FROM client_orders',
+        'DROP TABLE client_orders',
+        'ALTER TABLE client_orders_currency_new RENAME TO client_orders',
+        'CREATE INDEX idx_orders_client ON client_orders(client_id,id)',
+        'CREATE INDEX idx_orders_enquiry ON client_orders(enquiry_id,id)',
+        'CREATE INDEX idx_orders_not_deleted ON client_orders(client_id,deleted_at,id)',
+        'CREATE INDEX idx_orders_reference ON client_orders(reference)',
+        'CREATE INDEX idx_orders_status_date ON client_orders(status,order_date,id)',
+        '''CREATE TABLE order_sku_lines_currency_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            source_enquiry_line_id INTEGER REFERENCES enquiry_sku_lines(id) ON DELETE RESTRICT,
+            source_snapshot_json TEXT CHECK (source_snapshot_json IS NULL OR json_valid(source_snapshot_json)),
+            sku TEXT NOT NULL CHECK (length(trim(sku)) BETWEEN 1 AND 100),
+            description TEXT NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 2000),
+            quantity_milli INTEGER NOT NULL CHECK (quantity_milli BETWEEN 1000 AND 999999000 AND quantity_milli % 1000 = 0),
+            unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor BETWEEN 0 AND 99999999999),
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR')),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            updated_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            hsn_code TEXT NOT NULL DEFAULT '' CHECK (length(hsn_code) <= 20),
+            item_condition TEXT NOT NULL DEFAULT '' CHECK (length(item_condition) <= 100),
+            uom TEXT NOT NULL DEFAULT 'PCs' CHECK (length(trim(uom)) BETWEEN 1 AND 30),
+            manual_entry INTEGER NOT NULL DEFAULT 0 CHECK (manual_entry IN (0,1)),
+            catalog_original_price_minor INTEGER CHECK (catalog_original_price_minor BETWEEN 0 AND 99999999999),
+            catalog_sale_price_minor INTEGER CHECK (catalog_sale_price_minor BETWEEN 0 AND 99999999999),
+            policy_price_minor INTEGER, policy_currency TEXT
+        )''',
+        'INSERT INTO order_sku_lines_currency_new SELECT * FROM order_sku_lines',
+        'DROP TABLE order_sku_lines',
+        'ALTER TABLE order_sku_lines_currency_new RENAME TO order_sku_lines',
+        'CREATE INDEX idx_order_lines_active ON order_sku_lines(order_id,is_active,id)',
+        'CREATE UNIQUE INDEX idx_order_lines_source ON order_sku_lines(order_id,source_enquiry_line_id) WHERE is_active=1 AND source_enquiry_line_id IS NOT NULL',
+        '''CREATE TABLE order_invoices_currency_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            reference TEXT NOT NULL,
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR')),
+            snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
+            workbook BLOB NOT NULL,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            workbook_format TEXT NOT NULL DEFAULT 'xlsm' CHECK (workbook_format IN ('xlsm','xlsx')),
+            pdf BLOB, deleted_at TEXT,
+            deleted_by INTEGER REFERENCES users(id) ON DELETE RESTRICT
+        )''',
+        'INSERT INTO order_invoices_currency_new SELECT * FROM order_invoices',
+        'DROP TABLE order_invoices',
+        'ALTER TABLE order_invoices_currency_new RENAME TO order_invoices',
+        'CREATE INDEX idx_invoices_visible ON order_invoices(order_id,deleted_at,id)',
+        'CREATE INDEX idx_order_invoices_order ON order_invoices(order_id,id)',
+        'CREATE INDEX idx_order_invoices_reference ON order_invoices(reference)',
+        '''CREATE TABLE order_invoice_versions_currency_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_id INTEGER NOT NULL REFERENCES order_invoices(id) ON DELETE RESTRICT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            version_no INTEGER NOT NULL CHECK (version_no > 0),
+            reference TEXT NOT NULL,
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR')),
+            snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
+            workbook BLOB NOT NULL,
+            workbook_format TEXT NOT NULL CHECK (workbook_format IN ('xlsx','xlsm')),
+            pdf BLOB,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE(invoice_id,version_no)
+        )''',
+        'INSERT INTO order_invoice_versions_currency_new SELECT * FROM order_invoice_versions',
+        'DROP TABLE order_invoice_versions',
+        'ALTER TABLE order_invoice_versions_currency_new RENAME TO order_invoice_versions',
+        'CREATE INDEX idx_invoice_versions_order ON order_invoice_versions(order_id,invoice_id,version_no)',
+        "UPDATE sqlite_sequence SET seq=max(seq,COALESCE((SELECT seq FROM pi_currency_sequences WHERE name=sqlite_sequence.name),seq)) WHERE name IN ('client_orders','order_sku_lines','order_invoices','order_invoice_versions')",
+        'DROP TABLE pi_currency_sequences',
+    )),
+    (48, 'singapore_dollar_currency_support', (
+        'PRAGMA defer_foreign_keys = ON',
+        'CREATE TEMP TABLE sgd_currency_sequences AS SELECT name,seq FROM sqlite_sequence WHERE name IN (\'client_enquiries\',\'enquiry_sku_lines\',\'client_orders\',\'order_sku_lines\',\'order_invoices\',\'order_invoice_versions\')',
+        '''CREATE TABLE client_enquiries_sgd (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client_id INTEGER NOT NULL REFERENCES client_leads(id) ON DELETE RESTRICT,
+            reference TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(reference)) BETWEEN 1 AND 80),
+            enquiry_date TEXT NOT NULL,
+            subject TEXT NOT NULL CHECK (length(trim(subject)) BETWEEN 1 AND 200),
+            description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 5000),
+            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','closed','cancelled')),
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            updated_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            deal_currency TEXT CHECK (deal_currency IN ('USD','INR','AED','GBP','EUR','SGD')),
+            deleted_at TEXT, deleted_by INTEGER REFERENCES users(id) ON DELETE RESTRICT
+        )''',
+        'INSERT INTO client_enquiries_sgd SELECT * FROM client_enquiries',
+        '''CREATE TABLE enquiry_sku_lines_sgd (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            enquiry_id INTEGER NOT NULL REFERENCES client_enquiries(id) ON DELETE RESTRICT,
+            sku TEXT NOT NULL CHECK (length(trim(sku)) BETWEEN 1 AND 100),
+            description TEXT NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 2000),
+            quantity_milli INTEGER NOT NULL CHECK (quantity_milli BETWEEN 1 AND 999999999),
+            unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor BETWEEN 0 AND 99999999999),
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR','SGD')),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            updated_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        )''',
+        'INSERT INTO enquiry_sku_lines_sgd SELECT * FROM enquiry_sku_lines',
+        '''CREATE TABLE client_orders_sgd (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reference TEXT NOT NULL CHECK (length(trim(reference)) > 0),
+            client_id INTEGER NOT NULL REFERENCES client_leads(id) ON DELETE RESTRICT,
+            enquiry_id INTEGER, order_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','confirmed','processing','dispatched','completed','cancelled')),
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR','SGD')),
+            po_reference TEXT NOT NULL DEFAULT '', pi_reference TEXT NOT NULL DEFAULT '', pi_date TEXT NOT NULL DEFAULT '',
+            payment_terms TEXT NOT NULL DEFAULT '', delivery_terms TEXT NOT NULL DEFAULT '', delivery_time TEXT NOT NULL DEFAULT '',
+            dispatch_method TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            updated_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            destination TEXT NOT NULL DEFAULT '', shipping_minor INTEGER NOT NULL DEFAULT 0 CHECK (shipping_minor BETWEEN 0 AND 99999999999),
+            deleted_at TEXT, deleted_by INTEGER REFERENCES users(id) ON DELETE RESTRICT,
+            discount_json TEXT, bank_charges_minor INTEGER NOT NULL DEFAULT 0 CHECK (bank_charges_minor BETWEEN 0 AND 99999999999),
+            FOREIGN KEY (enquiry_id,client_id) REFERENCES client_enquiries(id,client_id) ON DELETE RESTRICT
+        )''',
+        'INSERT INTO client_orders_sgd SELECT * FROM client_orders',
+        '''CREATE TABLE order_sku_lines_sgd (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            source_enquiry_line_id INTEGER REFERENCES enquiry_sku_lines(id) ON DELETE RESTRICT,
+            source_snapshot_json TEXT CHECK (source_snapshot_json IS NULL OR json_valid(source_snapshot_json)),
+            sku TEXT NOT NULL CHECK (length(trim(sku)) BETWEEN 1 AND 100),
+            description TEXT NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 2000),
+            quantity_milli INTEGER NOT NULL CHECK (quantity_milli BETWEEN 1000 AND 999999000 AND quantity_milli % 1000 = 0),
+            unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor BETWEEN 0 AND 99999999999),
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR','SGD')),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            updated_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            hsn_code TEXT NOT NULL DEFAULT '' CHECK (length(hsn_code) <= 20),
+            item_condition TEXT NOT NULL DEFAULT '' CHECK (length(item_condition) <= 100),
+            uom TEXT NOT NULL DEFAULT 'PCs' CHECK (length(trim(uom)) BETWEEN 1 AND 30),
+            manual_entry INTEGER NOT NULL DEFAULT 0 CHECK (manual_entry IN (0,1)),
+            catalog_original_price_minor INTEGER CHECK (catalog_original_price_minor BETWEEN 0 AND 99999999999),
+            catalog_sale_price_minor INTEGER CHECK (catalog_sale_price_minor BETWEEN 0 AND 99999999999),
+            policy_price_minor INTEGER, policy_currency TEXT
+        )''',
+        'INSERT INTO order_sku_lines_sgd SELECT * FROM order_sku_lines',
+        '''CREATE TABLE order_invoices_sgd (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            reference TEXT NOT NULL,
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR','SGD')),
+            snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)), workbook BLOB NOT NULL,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            workbook_format TEXT NOT NULL DEFAULT 'xlsm' CHECK (workbook_format IN ('xlsm','xlsx')),
+            pdf BLOB, deleted_at TEXT, deleted_by INTEGER REFERENCES users(id) ON DELETE RESTRICT
+        )''',
+        'INSERT INTO order_invoices_sgd SELECT * FROM order_invoices',
+        '''CREATE TABLE order_invoice_versions_sgd (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_id INTEGER NOT NULL REFERENCES order_invoices(id) ON DELETE RESTRICT,
+            order_id INTEGER NOT NULL REFERENCES client_orders(id) ON DELETE RESTRICT,
+            version_no INTEGER NOT NULL CHECK (version_no > 0), reference TEXT NOT NULL,
+            currency TEXT NOT NULL CHECK (currency IN ('USD','INR','AED','GBP','EUR','SGD')),
+            snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)), workbook BLOB NOT NULL,
+            workbook_format TEXT NOT NULL CHECK (workbook_format IN ('xlsx','xlsm')), pdf BLOB,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE(invoice_id,version_no)
+        )''',
+        'INSERT INTO order_invoice_versions_sgd SELECT * FROM order_invoice_versions',
+        'DROP TABLE order_invoice_versions', 'DROP TABLE order_invoices', 'DROP TABLE order_sku_lines',
+        'DROP TABLE client_orders', 'DROP TABLE enquiry_sku_lines', 'DROP TABLE client_enquiries',
+        'ALTER TABLE client_enquiries_sgd RENAME TO client_enquiries',
+        'ALTER TABLE enquiry_sku_lines_sgd RENAME TO enquiry_sku_lines',
+        'ALTER TABLE client_orders_sgd RENAME TO client_orders',
+        'ALTER TABLE order_sku_lines_sgd RENAME TO order_sku_lines',
+        'ALTER TABLE order_invoices_sgd RENAME TO order_invoices',
+        'ALTER TABLE order_invoice_versions_sgd RENAME TO order_invoice_versions',
+        'CREATE INDEX idx_enquiries_client_id ON client_enquiries(client_id,id)',
+        'CREATE INDEX idx_enquiries_creator_id ON client_enquiries(created_by,id)',
+        'CREATE INDEX idx_enquiries_not_deleted ON client_enquiries(client_id,deleted_at,id)',
+        'CREATE INDEX idx_enquiries_status_date ON client_enquiries(status,enquiry_date,id)',
+        'CREATE UNIQUE INDEX idx_enquiry_client_pair ON client_enquiries(id,client_id)',
+        'CREATE INDEX idx_enquiry_lines_active ON enquiry_sku_lines(enquiry_id,is_active,id)',
+        'CREATE INDEX idx_orders_client ON client_orders(client_id,id)',
+        'CREATE INDEX idx_orders_enquiry ON client_orders(enquiry_id,id)',
+        'CREATE INDEX idx_orders_not_deleted ON client_orders(client_id,deleted_at,id)',
+        'CREATE INDEX idx_orders_reference ON client_orders(reference)',
+        'CREATE INDEX idx_orders_status_date ON client_orders(status,order_date,id)',
+        'CREATE INDEX idx_order_lines_active ON order_sku_lines(order_id,is_active,id)',
+        'CREATE UNIQUE INDEX idx_order_lines_source ON order_sku_lines(order_id,source_enquiry_line_id) WHERE is_active=1 AND source_enquiry_line_id IS NOT NULL',
+        'CREATE INDEX idx_invoices_visible ON order_invoices(order_id,deleted_at,id)',
+        'CREATE INDEX idx_order_invoices_order ON order_invoices(order_id,id)',
+        'CREATE INDEX idx_order_invoices_reference ON order_invoices(reference)',
+        'CREATE INDEX idx_invoice_versions_order ON order_invoice_versions(order_id,invoice_id,version_no)',
+        "UPDATE sqlite_sequence SET seq=max(seq,COALESCE((SELECT seq FROM sgd_currency_sequences WHERE name=sqlite_sequence.name),seq)) WHERE name IN ('client_enquiries','enquiry_sku_lines','client_orders','order_sku_lines','order_invoices','order_invoice_versions')",
+        'DROP TABLE sgd_currency_sequences',
+    )),
+    (49, 'quotation_copies_permission', (
+        "INSERT INTO permissions(code,description) VALUES "
+        "('quotation_copies.view','View quotation copy history')",
+        "INSERT OR IGNORE INTO role_permissions(role_code,permission_code) "
+        "VALUES('admin','quotation_copies.view')",
+    )),
+
 )

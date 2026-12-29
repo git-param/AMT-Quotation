@@ -1,74 +1,311 @@
-/* Configuration uses the shared dashboard controls with a compact settings layout. */
-.configuration-wrap{max-width:1120px}
+/* ==========================================================
+   Configuration page (loads after manager.css)
+   Shares its look with the PI workspace: deep navy carries the
+   saved and live figures, signal orange marks discount,
+   blue is for actions.
+   ========================================================== */
+:root{
+  --cfg-deep:#0d2745;
+  --cfg-deep-2:#17395f;
+  --cfg-on-deep:#b8c9dd;
+  --cfg-accent:#2563eb;
+  --cfg-accent-dark:#1d4ed8;
+  --cfg-accent-soft:#eff6ff;
+  --cfg-ring:rgba(37,99,235,.32);
+  --cfg-signal:#f97316;
+  --cfg-team:#0f766e;
+
+  --cfg-ink:#14304f;
+  --cfg-text:#334155;
+  --cfg-muted:#5b6b80;
+  --cfg-line:#e2e8f0;
+  --cfg-line-strong:#cbd5e1;
+  --cfg-wash:#f5f8fc;
+  --cfg-bg:#f4f6fa;
+
+  --cfg-ok:#166534;
+  --cfg-ok-soft:#ecfdf3;
+  --cfg-err:#9f1239;
+  --cfg-err-soft:#fff1f2;
+  --cfg-warn:#92400e;
+  --cfg-warn-soft:#fffbeb;
+
+  --cfg-radius:14px;
+  --cfg-ctl:40px;
+  --cfg-chart:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='260' fill='none' stroke='%237fb2e8' stroke-opacity='.17'%3E%3Cpath d='M640 24C560 6 520 60 440 52S330 96 250 84 120 130 40 190M640 62C570 44 530 98 452 88S344 134 268 122 150 170 84 240M640 100C580 84 540 134 464 124S360 172 288 160 190 206 140 270M640 138C590 124 552 170 478 160S378 208 310 198 232 240 196 280M640 176C600 164 566 206 494 198S398 244 336 236 270 268 252 290M640 214C612 204 580 242 512 234S420 276 366 272'/%3E%3C/svg%3E");
+  --cfg-chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235b6b80' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+@media(pointer:coarse),(max-width:700px){:root{--cfg-ctl:44px}}
+
+[hidden]{display:none!important}
+.configuration-wrap,.configuration-wrap *,.configuration-wrap *::before,.configuration-wrap *::after{box-sizing:border-box}
+body{background:var(--cfg-bg);color:var(--cfg-text)}
+html{scroll-behavior:smooth}
+
+/* ---------- Focus and motion ---------- */
+.configuration-wrap :is(a,button,input,select):focus-visible,
+.hdr :is(a,button):focus-visible{outline:3px solid var(--cfg-ring);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+
+/* ---------- Header (layout only; look comes from manager.css) ---------- */
 .hdr nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.configuration-wrap .page-head{margin-bottom:26px}
-.configuration-wrap .settings-eyebrow{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--brand);margin:0 0 7px}
-.settings-panels{display:grid;gap:22px}
-.settings-card{padding:26px 28px}
-.settings-card-heading{display:flex;align-items:center;gap:14px;margin-bottom:24px}
-.settings-card-heading h2{font-size:17px;letter-spacing:-.02em;margin:0 0 4px}
-.settings-card-heading p{font-size:13px;color:var(--muted);line-height:1.6}
-.settings-icon{display:grid;place-items:center;flex:0 0 44px;height:44px;border:1px solid #DBEAFE;border-radius:13px;background:#EFF6FF;color:#2563EB;font-size:24px;font-weight:600}
-.settings-icon-team{background:#F0FDFA;border-color:#CCFBF1;color:#0F766E}
-.settings-icon svg{width:23px;height:23px}
-.settings-input-row{display:grid;grid-template-columns:minmax(0,440px) auto;align-items:end;justify-content:start;gap:12px}
-.settings-input-row .form-field{min-width:0;gap:8px}
-.settings-input-row input{height:44px;font-size:14px}
-.settings-input-row .btn-sm{height:44px}
-#departmentForm .settings-input-row,.department-prefix-form .settings-input-row{grid-template-columns:minmax(0,1fr) minmax(120px,.6fr) auto;justify-content:stretch}
-.department-prefix-form{margin-top:22px;padding-top:22px;border-top:1px solid var(--line)}
-.department-prefix-form h3{font-size:14px;margin-bottom:6px}
-.department-prefix-form>p:first-of-type{font-size:12px;line-height:1.7;color:var(--muted);margin-bottom:18px;max-width:640px}
-.settings-input-row select{height:44px}
-.currency-source-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 16px;margin-bottom:18px;border:1px solid #DBE5F3;border-radius:12px;background:#F8FAFD}
-.currency-source-bar>div{display:grid;gap:3px;min-width:0}
-.currency-eyebrow{color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em}
-.currency-source-bar a{color:#1D4ED8;font-size:13px;font-weight:600;overflow-wrap:anywhere}
-.currency-rate-health{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;padding:6px 10px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11px;font-weight:700}
-.currency-rate-health:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
-.currency-rate-health.is-stale{background:#FFFBEB;color:#B45309}
-.currency-rates-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.currency-rate-card{display:flex;flex-direction:column;min-width:0;min-height:132px;padding:16px;border:1px solid #E2E8F0;border-radius:12px;background:#fff;box-shadow:0 1px 3px #172b4209}
-.currency-rate-title{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
-.currency-rate-title strong{font-size:13px;color:var(--ink-2)}
-.currency-rate-title span{font-size:11px;color:var(--muted);text-align:right}
-.currency-rate-base{margin-top:17px;font-size:11px;color:var(--muted)}
-.currency-rate-value{margin-top:3px;font-size:23px;line-height:1.2;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.currency-rate-card small{margin-top:auto;padding-top:13px;color:var(--muted);font-size:11px}
-.currency-rate-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0 0;color:var(--muted);font-size:11px}
+.hdr .back-link{display:inline-flex;align-items:center;justify-content:center;min-height:var(--cfg-ctl)}
+
+/* ---------- Page shell ---------- */
+main.configuration-wrap{max-width:1320px;margin:0 auto;padding:26px 24px 56px}
+.configuration-wrap .page-head{margin:0 0 20px}
+.configuration-wrap .page-head h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.2;color:var(--cfg-ink)}
+.configuration-wrap .page-head p{margin:4px 0 0;font-size:14px;line-height:1.5;color:var(--cfg-muted)}
+.cfg-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px;align-items:start}
+
+/* ---------- Section list: every saved value at a glance ---------- */
+.cfg-nav{position:sticky;top:20px;max-height:calc(100vh - 40px);padding:18px 10px 12px;overflow:auto;border-radius:var(--cfg-radius);background:var(--cfg-deep) var(--cfg-chart) right -240px bottom -20px no-repeat;color:#fff}
+.cfg-nav-title{margin:0 12px 10px;font-size:13px;font-weight:600;color:var(--cfg-on-deep)}
+.cfg-nav ul{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.cfg-nav a{position:relative;display:grid;gap:2px;padding:9px 12px 10px;border-radius:9px;color:#fff;text-decoration:none;transition:background .15s}
+.cfg-nav a:hover{background:#ffffff14}
+.cfg-nav a.is-active{background:#ffffff24}
+.cfg-nav a:focus-visible{outline-color:#93c5fd;outline-offset:-3px}
+.cfg-nav-name{font-size:13px;line-height:1.35;color:var(--cfg-on-deep)}
+.cfg-nav a.is-active .cfg-nav-name{color:#fff}
+.cfg-nav-value{min-height:21px;font-size:15px;font-weight:700;line-height:1.4;letter-spacing:-.01em;color:#fff;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.cfg-nav-value:is(.is-unsaved,.is-stale){color:#fcd34d}
+.cfg-nav-value.is-unsaved{font-size:13.5px}
+.cfg-nav-value.is-unsaved::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:#fbbf24}
+/* Without the helpers the values stay empty; keep the links compact. */
+.cfg-layout:not(.cfg-js) .cfg-nav-value{display:none}
+
+/* ---------- Content and cards ---------- */
+.settings-panels{container-type:inline-size;display:flex;flex-direction:column;gap:18px;min-width:0}
+.cfg-group-title{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;margin:0 0 -6px}
+.cfg-group-title h2{margin:0;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--cfg-ink)}
+.cfg-group-title span{font-size:13px;color:var(--cfg-muted)}
+.cfg-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:18px;align-items:stretch}
+
+.settings-card.panel,.settings-card{position:relative;display:flex;flex-direction:column;margin:0;padding:20px 22px;background:#fff;border:1px solid var(--cfg-line);border-radius:var(--cfg-radius);box-shadow:0 1px 2px #0d27450a;scroll-margin-top:20px;transition:border-color .3s,box-shadow .3s}
+.settings-card:focus{outline:none}
+.settings-card.has-draft{border-color:#f2c879}
+.settings-card.is-flash{border-color:#6fcf97;box-shadow:0 0 0 4px #34d39933}
+.settings-card-heading{display:flex;align-items:flex-start;gap:13px;margin:0 0 18px}
+.settings-card-heading h2{margin:0 0 3px;font-size:16px;font-weight:700;letter-spacing:-.01em;line-height:1.3;color:var(--cfg-ink)}
+.settings-card-heading p{margin:0;max-width:68ch;font-size:13px;line-height:1.5;color:var(--cfg-muted)}
+.settings-icon{display:grid;place-items:center;flex:0 0 40px;height:40px;border-radius:10px;background:var(--cfg-accent);color:#fff}
+.settings-icon svg{width:20px;height:20px}
+#discountLimitSection .settings-icon{background:var(--cfg-signal)}
+#piNumberCounterSection .settings-icon{background:var(--cfg-deep)}
+:is(#hsnSection,#departmentsSection) .settings-icon{background:var(--cfg-team)}
+
+/* ---------- Forms ---------- */
+.configuration-wrap .form-field{display:flex;flex-direction:column;gap:7px;min-width:0;margin:0}
+.configuration-wrap .form-field label{margin:0;font-size:13px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--cfg-ink)}
+.configuration-wrap :is(input:not([type=range]),select){width:100%;min-width:0;height:var(--cfg-ctl);margin:0;padding:0 12px;border:1px solid var(--cfg-line-strong);border-radius:9px;background-color:#fff;font:inherit;font-size:14px;color:var(--cfg-ink);transition:border-color .15s,box-shadow .15s}
+.configuration-wrap select{appearance:none;padding-right:36px;background-image:var(--cfg-chevron);background-position:right 11px center;background-size:16px;background-repeat:no-repeat}
+.configuration-wrap :is(input:not([type=range]),select):hover:not(:disabled){border-color:#94a3b8}
+.configuration-wrap :is(input:not([type=range]),select):focus-visible{border-color:var(--cfg-accent);box-shadow:0 0 0 3px var(--cfg-ring);outline:none}
+.configuration-wrap :is(input,select):disabled{background-color:var(--cfg-wash);color:var(--cfg-muted);cursor:not-allowed}
+.configuration-wrap input::placeholder{color:#76859a;font-weight:400}
+.configuration-wrap input[type=number]{-moz-appearance:textfield;appearance:textfield}
+.configuration-wrap input[type=number]::-webkit-outer-spin-button,.configuration-wrap input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.cfg-affix{position:relative}
+.cfg-affix input{padding-right:64px!important}
+.cfg-affix>span{position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:13px;font-weight:600;color:var(--cfg-muted);pointer-events:none}
+.field-hint{margin:0;font-size:12.5px;line-height:1.5;color:var(--cfg-muted)}
+
+/* The four defaults: one large value each */
+.cfg-tile-form{display:flex;flex-direction:column;gap:14px;flex:1 1 auto}
+.cfg-tile .form-field input:not([type=range]){height:50px;padding:0 14px;font-size:21px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.cfg-tile #hsnCode{letter-spacing:.1em}
+
+/* ---------- Sliders and quick choices ---------- */
+.configuration-wrap .cfg-range{--c:var(--cfg-accent);-webkit-appearance:none;appearance:none;width:100%;height:24px;margin:0;padding:0;border:0;background:none;cursor:pointer}
+#discountLimitSection .cfg-range{--c:var(--cfg-signal)}
+.cfg-range::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--c) var(--fill,0%),#e2e8f0 var(--fill,0%))}
+.cfg-range::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--c) var(--fill,0%),#e2e8f0 var(--fill,0%))}
+.cfg-range::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border:3px solid var(--c);border-radius:50%;background:#fff;box-shadow:0 1px 3px #0d274540}
+.cfg-range::-moz-range-thumb{box-sizing:border-box;width:20px;height:20px;border:3px solid var(--c);border-radius:50%;background:#fff}
+.cfg-presets{display:flex;flex-wrap:wrap;gap:6px}
+.cfg-presets:empty{display:none}
+.cfg-chip{min-height:32px;padding:0 13px;border:1px solid var(--cfg-line-strong);border-radius:999px;background:#fff;color:var(--cfg-text);font:inherit;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.cfg-chip:hover{border-color:#94a3b8;background:var(--cfg-wash)}
+.cfg-chip[aria-pressed=true]{border-color:var(--cfg-accent);background:var(--cfg-accent-soft);color:var(--cfg-accent-dark)}
+
+/* ---------- Live readouts: what the value means ---------- */
+.cfg-readout{display:grid;gap:10px;font-size:13px;line-height:1.5;color:var(--cfg-text)}
+.cfg-readout:empty{display:none}
+.cfg-readout p{margin:0}
+.cfg-readout strong{font-weight:700;color:var(--cfg-ink);font-variant-numeric:tabular-nums}
+.cfg-readout.is-warn>p{padding:8px 12px;border-radius:9px;background:var(--cfg-warn-soft);box-shadow:inset 0 0 0 1px #f2d49b;color:var(--cfg-warn)}
+.cfg-readout.is-warn>p strong{color:inherit}
+.cfg-price{display:grid;gap:7px}
+.cfg-price-bar{display:flex;gap:2px;height:14px;overflow:hidden;border-radius:7px;background:var(--cfg-wash)}
+.cfg-price-bar span{background:var(--cfg-deep)}
+.cfg-price-bar span+span{background:var(--cfg-signal)}
+.cfg-price-key{display:flex;justify-content:space-between;gap:12px}
+.cfg-price-key span:last-child{text-align:right}
+.cfg-price-key span:last-child strong{color:#c2410c}
+.cfg-hsn{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:0;overflow:hidden;border-radius:10px;background:var(--cfg-wash);list-style:none}
+.cfg-hsn li{display:grid;gap:1px;padding:9px 12px 10px;border-top:3px solid var(--cfg-line-strong)}
+.cfg-hsn li+li{border-left:1px solid #fff}
+.cfg-hsn strong{font-size:18px;line-height:1.3;color:#8494a8}
+.cfg-hsn span{font-size:12px;color:var(--cfg-muted)}
+.cfg-hsn .is-set{border-top-color:var(--cfg-team)}
+.cfg-hsn .is-set strong{color:var(--cfg-ink)}
+.cfg-ticket{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:2px 16px;padding:12px 16px 13px;border-radius:10px;background:var(--cfg-deep) var(--cfg-chart) right -200px top -60px no-repeat;color:#fff}
+.cfg-ticket-label{grid-column:1/-1;font-size:13px;color:var(--cfg-on-deep)}
+.cfg-ticket strong{font-size:26px;letter-spacing:-.02em;line-height:1.2;color:#fff}
+.cfg-ticket-note{font-size:13px;line-height:1.4;color:var(--cfg-on-deep);overflow-wrap:anywhere}
+
+/* ---------- Buttons ---------- */
+main.configuration-wrap .btn-sm{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--cfg-ctl);min-height:var(--cfg-ctl);margin:0;padding:0 16px;border:1px solid var(--cfg-line-strong);border-radius:9px;background:#fff;box-shadow:none;color:var(--cfg-text);font:inherit;font-size:13.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .05s}
+main.configuration-wrap .btn-sm:hover:not(:disabled){border-color:#94a3b8;background:var(--cfg-wash)}
+main.configuration-wrap .btn-sm.btn-add{border-color:var(--cfg-accent);background:var(--cfg-accent);color:#fff}
+main.configuration-wrap .btn-sm.btn-add:hover:not(:disabled){border-color:var(--cfg-accent-dark);background:var(--cfg-accent-dark)}
+main.configuration-wrap .btn-sm:active:not(:disabled){transform:translateY(1px)}
+main.configuration-wrap .btn-sm:disabled{opacity:.55;cursor:not-allowed}
+/* Nothing to save yet: the button stays usable but steps back. */
+main.configuration-wrap .cfg-js form:not(.is-dirty) [data-cfg-actions] .btn-add:not(:hover){border-color:var(--cfg-line-strong);background:#fff;color:var(--cfg-accent-dark)}
+:is(form[data-busy] [data-cfg-actions] .btn-add,#refreshCurrencyRates[data-busy])::before{content:"";width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:cfg-spin .7s linear infinite}
+@keyframes cfg-spin{to{transform:rotate(1turn)}}
+
+.cfg-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px 14px;flex-wrap:wrap}
+.cfg-tile-form .cfg-actions{margin-top:auto;padding-top:2px}
+.cfg-change{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-right:auto;font-size:13px;color:var(--cfg-muted);font-variant-numeric:tabular-nums}
+.cfg-undo{min-height:28px;padding:0 6px;border:0;border-radius:6px;background:none;color:var(--cfg-accent-dark);font:inherit;font-weight:600;cursor:pointer}
+.cfg-undo:hover{background:var(--cfg-accent-soft)}
+
+/* Appears only when several settings are waiting to be saved */
+.cfg-savebar{position:sticky;bottom:16px;z-index:20;display:flex;align-items:center;gap:10px;padding:12px 14px 12px 20px;border-radius:var(--cfg-radius);background:var(--cfg-deep);box-shadow:0 12px 32px #0d274547;color:#fff}
+.cfg-savebar p{flex:1 1 auto;min-width:0;margin:0;font-size:13.5px;font-weight:600;line-height:1.45}
+main.configuration-wrap .cfg-savebar .btn-sm:not(.btn-add){border-color:#ffffff3d;background:#ffffff14;color:#fff}
+main.configuration-wrap .cfg-savebar .btn-sm:not(.btn-add):hover{border-color:#ffffff70;background:#ffffff29}
+.cfg-savebar button:focus-visible{outline-color:#93c5fd}
+
+/* ---------- Status messages (set by configuration.js) ---------- */
+.settings-card p[role="status"]:empty{display:none}
+.settings-card p[role="status"]:not(:empty){display:flex;align-items:flex-start;gap:9px;margin:14px 0 0;padding:9px 12px;border-radius:9px;background:var(--cfg-ok-soft);color:var(--cfg-ok);font-size:13px;font-weight:600;line-height:1.5}
+.settings-card p[role="status"]:not(:empty)::before{content:"✓";flex:none;display:grid;place-items:center;width:18px;height:18px;margin-top:1px;border-radius:50%;background:var(--cfg-ok);color:#fff;font-size:11px;font-weight:700}
+.settings-card p[role="status"].error:not(:empty){background:var(--cfg-err-soft);color:var(--cfg-err)}
+.settings-card p[role="status"].error:not(:empty)::before{content:"!";background:var(--cfg-err)}
+/* "Fetching" is neither a success nor an error yet. */
+#currencyRatesSection:has(#refreshCurrencyRates[data-busy]) #currencyRatesMessage:not(:empty){background:var(--cfg-accent-soft);color:var(--cfg-accent-dark)}
+#currencyRatesSection:has(#refreshCurrencyRates[data-busy]) #currencyRatesMessage::before{display:none}
+/* An old "saved" message would contradict a new unsaved edit. */
+.cfg-tile.has-draft>p[role="status"]:not(.error),
+#departmentPrefixForm.is-dirty p[role="status"]:not(.error){display:none!important}
+.settings-note{display:flex;align-items:flex-start;gap:9px;margin:14px 0 0;font-size:12.5px;line-height:1.5;color:var(--cfg-muted)}
+.settings-note>span{display:grid;place-items:center;flex:0 0 17px;height:17px;margin-top:1px;border:1px solid #94a3b8;border-radius:50%;font-size:11px;font-weight:700}
+.settings-note p{margin:0}
+
+/* ---------- Departments ---------- */
+#departmentMessage:not(:empty){margin:0 0 14px!important}
+.department-list-heading{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;margin:0 0 10px;font-size:13px;font-weight:600;color:var(--cfg-ink)}
+.department-list-heading span{font-weight:400;color:var(--cfg-muted)}
+#departmentsList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:0 28px;margin:0;padding:0;list-style:none}
+#departmentsList li{display:flex;align-items:center;gap:12px;min-width:0;min-height:54px;padding:6px 8px;border-top:1px solid var(--cfg-line);color:var(--cfg-ink);font-size:14px;font-weight:600}
+#departmentsList li.is-editing{background:linear-gradient(#f0fdfa,#f0fdfa) padding-box}
+.cfg-dept-initial{display:grid;place-items:center;flex:0 0 32px;height:32px;border-radius:9px;background:#d7f3ee;color:#115e59;font-size:14px;font-weight:700;text-transform:uppercase}
+.cfg-dept-name{flex:1 1 auto;min-width:0;line-height:1.35;overflow-wrap:anywhere}
+.cfg-dept-prefix{flex:none;max-width:45%;padding:3px 9px;border-radius:7px;background:#e4edf8;color:#173f73;font-size:13px;font-weight:700;overflow-wrap:anywhere}
+.cfg-dept-prefix.is-none{padding-inline:0;background:none;color:var(--cfg-warn);font-weight:500}
+.cfg-dept-edit{flex:none;min-width:86px;min-height:32px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--cfg-accent-dark);font:inherit;font-size:13px;font-weight:600;text-align:right;cursor:pointer}
+.cfg-dept-edit:hover{background:var(--cfg-accent-soft)}
+#departmentsList:empty::before{content:"No departments yet.";grid-column:1/-1;padding:20px;border:1px dashed var(--cfg-line-strong);border-radius:10px;color:var(--cfg-muted);font-size:13px;text-align:center}
+.cfg-subgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start;margin-top:18px}
+.cfg-subgrid:not(:has(>form:not([hidden]))){display:none}
+.cfg-subcard{display:flex;flex-direction:column;gap:14px;margin:0;padding:18px;border-radius:12px;background:var(--cfg-wash)}
+.cfg-subcard h3{margin:0;font-size:14.5px;font-weight:700;color:var(--cfg-ink)}
+.cfg-subcard>p:not([role],.field-hint){margin:-8px 0 0;font-size:13px;line-height:1.5;color:var(--cfg-muted)}
+.cfg-subcard>.btn-sm{align-self:flex-end}
+.cfg-subcard p[role="status"]:not(:empty){margin:0}
+
+/* ---------- Currency ---------- */
+.currency-source-bar{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;margin:0 0 14px}
+.currency-source-bar>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0;font-size:13px}
+.currency-eyebrow{color:var(--cfg-muted)}
+.currency-source-bar a{font-weight:600;color:var(--cfg-accent-dark);overflow-wrap:anywhere}
+.currency-rate-health{display:inline-flex;align-items:center;gap:7px;flex:none;padding:5px 11px;border-radius:7px;background:var(--cfg-ok-soft);color:var(--cfg-ok);font-size:13px;font-weight:600}
+.currency-rate-health::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.currency-rate-health.is-stale{background:var(--cfg-warn-soft);color:var(--cfg-warn)}
+.cfg-board{overflow:hidden;border-radius:12px;background:var(--cfg-deep) var(--cfg-chart) right -60px top -70px no-repeat;color:#fff}
+.cfg-converter{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:16px 20px}
+.cfg-converter label{margin:0;font-size:13px;font-weight:600;color:#fff}
+.cfg-converter p{margin:0;font-size:13px;color:var(--cfg-on-deep)}
+.cfg-converter .cfg-affix{width:176px}
+.configuration-wrap .cfg-converter input:not([type=range]){border-color:#ffffff3d;background-color:#ffffff14;color:#fff;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+.configuration-wrap .cfg-converter input:not([type=range]):hover{border-color:#ffffff70}
+.configuration-wrap .cfg-converter input:not([type=range]):focus-visible{border-color:#93c5fd;box-shadow:0 0 0 3px #93c5fd59}
+.cfg-converter .cfg-affix>span{color:var(--cfg-on-deep)}
+/* 1px gaps let the lighter ground show through as dividers at any column count. */
+.currency-rates-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;padding-top:1px;background:#ffffff1f}
+.currency-rate-card{position:relative;display:flex;flex-direction:column;min-width:0;padding:16px 14px 16px 20px;background:#12304fF2}
+.cfg-cur-sym{position:absolute;top:16px;right:14px;font-size:17px;font-weight:600;line-height:1.2;color:#8fb4dc}
+.currency-rate-title{display:flex;flex-direction:column;gap:1px;padding-right:30px}
+.currency-rate-title strong{font-size:15px;font-weight:700;color:#fff}
+.currency-rate-title span{font-size:13px;color:var(--cfg-on-deep)}
+.currency-rate-base{margin-top:14px;font-size:12.5px;color:var(--cfg-on-deep)}
+.currency-rate-value{font-size:24px;font-weight:700;line-height:1.25;letter-spacing:-.02em;color:#fff;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.cfg-converted{display:grid;margin-top:10px;font-size:12.5px;line-height:1.45;color:var(--cfg-on-deep);font-variant-numeric:tabular-nums}
+.cfg-converted:empty{display:none}
+.cfg-converted strong{font-size:13.5px;font-weight:600;color:#fff;overflow-wrap:anywhere}
+.currency-rate-card small{margin-top:auto;padding-top:12px;font-size:12px;color:var(--cfg-on-deep)}
+@container(max-width:820px){.currency-rates-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.currency-rate-card{grid-column:span 2}.currency-rate-card:nth-child(n+4){grid-column:span 3}}
+@container(max-width:520px){
+  .currency-rates-grid{grid-template-columns:minmax(0,1fr)}
+  .currency-rate-card,.currency-rate-card:nth-child(n+4){grid-column:auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;padding:13px 16px}
+  .cfg-cur-sym,.currency-rate-base{display:none}
+  .currency-rate-title{padding:0}
+  .currency-rate-value{text-align:right;font-size:21px}
+  .cfg-converted{order:2;margin-top:6px;text-align:right}
+  .currency-rate-card small{order:1;padding-top:6px}
+}
+.currency-rate-meta{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;margin:12px 0 0;font-size:12.5px;line-height:1.5;color:var(--cfg-muted)}
 .currency-rate-meta p{margin:0}
-.currency-refresh-form{margin-top:20px;padding:18px;border:1px solid #E2E8F0;border-radius:12px;background:#F8FAFC}
-.currency-refresh-controls{display:flex;align-items:flex-end;justify-content:space-between;gap:18px}
-.currency-refresh-controls .form-field{width:min(100%,360px);min-width:0;gap:8px}
-.currency-refresh-controls input,.currency-refresh-actions .btn-sm{height:44px}
-.currency-refresh-actions{display:flex;align-items:center;gap:10px;flex:0 0 auto}
-.currency-refresh-form #rateRefreshHint{margin-top:10px}
-@media(max-width:900px){.currency-rates-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:650px){.currency-rates-grid{grid-template-columns:1fr}.currency-refresh-controls{align-items:stretch;flex-direction:column}.currency-refresh-controls .form-field{width:100%}.currency-refresh-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.currency-refresh-actions .btn-sm{width:100%}}
-@media(max-width:380px){.currency-refresh-actions{grid-template-columns:1fr}}
-#currencyRatesMessage:not(:empty){margin-top:12px;font-size:13px;color:#166534}
-#currencyRatesMessage.error{color:#9F1239}
-#prefixMessage:empty{display:none}
-#prefixMessage:not(:empty){font-size:12px;margin-top:12px;color:#166534}
-#prefixMessage.error{color:#9F1239}
-.field-hint{margin:8px 0 0;color:var(--muted);font-size:12px}
-#hsnCode{font-variant-numeric:tabular-nums;letter-spacing:.08em}
-.settings-note{display:flex;align-items:flex-start;gap:10px;padding:14px 16px;margin-top:22px;background:#F8FAFC;border:1px solid #EEF2F7;border-radius:10px;font-size:12px;line-height:1.7;color:var(--muted)}
-.settings-note>span{display:grid;place-items:center;flex:0 0 17px;height:17px;margin-top:2px;border:1px solid #94A3B8;border-radius:50%;font-size:11px;font-weight:700}
-.department-list-heading{display:flex;align-items:center;gap:12px;justify-content:space-between;border-top:1px solid var(--line);padding-top:20px;margin-top:22px;font-size:12px;font-weight:600;color:var(--ink-2)}
-.department-list-heading span{font-size:11px;font-weight:400;color:var(--muted)}
-#departmentsList{display:flex;flex-wrap:wrap;gap:10px;list-style:none;padding:0;margin-top:14px}
-#departmentsList li{display:flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid #DBE5F3;border-radius:8px;background:#F8FAFD;color:#334155;font-size:13px;font-weight:500;overflow-wrap:anywhere;max-width:100%}
-#departmentsList li::before{content:'';width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#60A5FA}
-#message:empty,#departmentMessage:empty{display:none}
-#message:not(:empty),#departmentMessage:not(:empty){padding:11px 14px;border:1px solid #BBF7D0;border-radius:9px;background:#F0FDF4;color:#166534;font-size:13px;margin:0 0 18px}
-#departmentMessage:not(:empty){margin:16px 0 0}
-#message.error,#departmentMessage.error{background:#FFF1F2;border-color:#FECDD3;color:#9F1239}
-@media(max-width:650px){
-  .settings-card{padding:20px}
-  .settings-card-heading{align-items:flex-start;gap:12px;margin-bottom:20px}
-  .settings-input-row{grid-template-columns:minmax(0,1fr);justify-content:stretch}
-  #departmentForm .settings-input-row,.department-prefix-form .settings-input-row{grid-template-columns:minmax(0,1fr)}
-  .settings-input-row .btn-sm{justify-self:start}
-  .department-list-heading{align-items:flex-start;flex-direction:column;gap:4px}
+.currency-refresh-form{margin-top:18px;padding-top:18px;border-top:1px solid var(--cfg-line)}
+.currency-refresh-controls{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.currency-refresh-controls .form-field{width:180px}
+.currency-refresh-controls .cfg-presets{align-items:center;min-height:var(--cfg-ctl)}
+.currency-refresh-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:1 1 auto;flex-wrap:wrap}
+.currency-refresh-actions .cfg-change{margin-right:4px}
+.currency-refresh-form .field-hint{margin-top:10px}
+.currency-rates-foot{margin:4px 0 0}
+
+/* ==========================================================
+   Tablet and mobile
+   ========================================================== */
+@media(max-width:959px){
+  main.configuration-wrap{padding:20px 16px 48px}
+  .cfg-layout{grid-template-columns:minmax(0,1fr);gap:18px}
+  /* the section list becomes a sticky strip that scrolls sideways */
+  .cfg-nav{top:0;z-index:30;max-height:none;margin:0 -16px;padding:7px 10px;overflow:visible;border-radius:0;box-shadow:0 6px 18px #0d274530}
+  .cfg-nav-title{display:none}
+  .cfg-nav ul{flex-direction:row;overflow-x:auto;scrollbar-width:none}
+  .cfg-nav ul::-webkit-scrollbar{display:none}
+  .cfg-nav li{flex:none}
+  .cfg-nav a{gap:0;padding:6px 12px 7px;white-space:nowrap}
+  .cfg-nav-value{font-size:14px}
+  .settings-card{scroll-margin-top:84px}
+}
+@media(max-width:700px){
+  .settings-card.panel,.settings-card{padding:18px 16px}
+  .cfg-tile .cfg-actions>.btn-sm,.cfg-subcard>.btn-sm,.cfg-subcard .cfg-actions>.btn-sm{width:100%}
+  .cfg-chip{min-height:40px}
+  .cfg-dept-edit{min-height:44px}
+  .cfg-undo{min-height:40px}
+  .cfg-converter .cfg-affix{flex:1 1 auto}
+  .cfg-converter p{width:100%}
+  .currency-refresh-controls .form-field{width:100%}
+  .currency-refresh-actions .btn-sm{flex:1 1 130px}
+  .currency-refresh-actions .cfg-change:has(.cfg-undo:not([hidden])){width:100%}
+  .cfg-savebar{flex-wrap:wrap;bottom:10px;padding:12px 14px}
+  .cfg-savebar p{flex-basis:100%}
+  .cfg-savebar .btn-sm{flex:1 1 0}
+}
+@media(max-width:480px){
+  #departmentsList li{flex-wrap:wrap;gap:2px 12px;padding:10px 0}
+  .cfg-dept-name{flex-basis:calc(100% - 44px)}
+  .cfg-dept-prefix{margin-left:44px;max-width:none}
+  .cfg-dept-edit{margin-left:auto}
 }

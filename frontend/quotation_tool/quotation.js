@@ -1,7 +1,5 @@
 // ── State ───────────────────────────────────────────────────────────────────
 let _rows     = [];
-const MAX_DISC_PCT = 7;
-let _hasRecheckRows = false;
 let _rate     = null;
 let _urlMap   = {};   // sr -> url
 let _imgSkus  = [];
@@ -24,14 +22,28 @@ window.addEventListener('load', () => {
   }).catch(() => { document.getElementById('skuLookupLimitHint').textContent = ''; });
   // Load current user info
   fetch('/api/me').then(r => {
-    if (!r.ok) throw new Error('Access denied');
+    if (r.status === 401) {
+      window.location.replace('/login');
+      return null;
+    }
+    if (!r.ok) {
+      const error = new Error(`Could not load account details (HTTP ${r.status}).`);
+      error.status = r.status;
+      throw error;
+    }
     return r.json();
   }).then(u => {
+    if (!u) return;
     document.getElementById('hdrUser').textContent = '👤 ' + u.username;
     document.getElementById('sourcesLink').style.display = (u.permissions || []).includes('sources.manage') ? 'inline-block' : 'none';
     document.getElementById('accessLink').style.display = (u.permissions || []).includes('leads.share_manage') ? 'inline-block' : 'none';
     if ((u.permissions || []).includes('management.view')) document.getElementById('mgrLink').style.display = 'inline';
-  }).catch(() => { window.location.href = '/login'; });
+  }).catch(error => {
+    setStatus(error.status === 403
+      ? 'Your account is signed in, but account details are unavailable. Contact an administrator.'
+      : 'Could not reach the account service. Your quotation session is still open; retry by refreshing the page.',
+      'status-err');
+  });
 });
 
 function loadRate() {
@@ -39,6 +51,28 @@ function loadRate() {
     _rate = d.rate;
     document.getElementById('rateDisplay').textContent = _rate ? `₹ ${_rate.toFixed(2)}` : 'N/A';
   }).catch(() => {});
+}
+
+function quotationDiscountPercent() {
+  return document.getElementById('quotationDiscountToggle')?.checked
+    ? Number(document.getElementById('quotationDiscountPercent')?.value || 5) : 0;
+}
+
+function quotationFinalPrice(row) {
+  const percent = quotationDiscountPercent();
+  if (percent && row.price != null) return row.price * (1 - percent / 100);
+  return row.sale_price != null && row.price != null && row.sale_price < row.price
+    ? row.sale_price : row.price;
+}
+
+function updateQuotationDiscount() {
+  const enabled = document.getElementById('quotationDiscountToggle').checked;
+  const select = document.getElementById('quotationDiscountPercent');
+  select.disabled = !enabled;
+  document.getElementById('quotationDiscountHint').textContent = enabled
+    ? `${select.value}% off original price${_rows.some(r => r.found && r.sale_price != null) ? '; replaces Shopify sale price.' : '; no stacking.'}`
+    : 'Optional: choose 5%, 6%, or 7% off the original price.';
+  if (_rows.length) renderResults();
 }
 
 function setStatus(msg, cls) {
@@ -51,6 +85,71 @@ function setCopyStatus(msg) {
   const el = document.getElementById('copyStatus');
   el.textContent = msg;
   setTimeout(() => el.textContent = '', 4000);
+}
+
+function stalePriceRows() {
+  return _rows.filter(row => {
+    if (!row.found || row.price_age_days === null
+        || row.price_age_days === undefined || row.price_age_days === '') return false;
+    const age = Number(row.price_age_days);
+    return Number.isFinite(age) && age > 30;
+  });
+}
+
+function stalePriceSkus() {
+  const seen = new Set();
+  return stalePriceRows().map(row => String(row.sku || row.sku_input || '').trim())
+    .filter(sku => {
+      const key = sku.toUpperCase();
+      if (!sku || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+function renderStalePriceNotice() {
+  const notice = document.getElementById('stalePriceNotice');
+  const message = document.getElementById('stalePriceNoticeText');
+  const list = document.getElementById('stalePriceSkuList');
+  const button = document.getElementById('copyStalePriceBtn');
+  if (!notice || !message || !list || !button) return;
+  const skus = stalePriceSkus();
+  notice.style.display = skus.length ? 'flex' : 'none';
+  if (skus.length > 10) {
+    message.textContent = `Price history is over 30 days old for ${skus.length} SKUs. Recheck these prices before quoting.`;
+    list.style.display = 'block';
+    list.innerHTML = `<details><summary>Show affected SKUs</summary><div class="stale-price-sku-items">${skus.map(sku => `<span>${esc(sku)}</span>`).join('')}</div></details>`;
+  } else {
+    message.textContent = skus.length
+      ? `Price history is over 30 days old for ${skus.join(', ')}. Recheck these prices before quoting.`
+      : '';
+    list.style.display = 'none';
+    list.innerHTML = '';
+  }
+  button.textContent = `Copy message (${skus.length})`;
+}
+
+async function copyStalePriceSkus() {
+  const skus = stalePriceSkus();
+  if (!skus.length) return;
+  const message = `SKU(s)\n${skus.join('\n')}\n\nPlease confirm price`;
+  try {
+    await navigator.clipboard.writeText(message);
+    setCopyStatus(`Copied price confirmation message for ${skus.length} SKU${skus.length === 1 ? '' : 's'}.`);
+    showCopyToast('Message copied');
+  } catch (_) {
+    setCopyStatus('Clipboard access was blocked by the browser.');
+    showCopyToast('Could not copy message');
+  }
+}
+
+function showCopyToast(message) {
+  const toast = document.getElementById('copyToast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.style.display = 'block';
+  clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => { toast.style.display = 'none'; }, 2500);
 }
 
 // ── Lookup ──────────────────────────────────────────────────────────────────
@@ -75,7 +174,7 @@ async function lookupSKUs() {
   }
 
   _rows = []; _urlMap = {};
-  _hasRecheckRows = false;
+  renderStalePriceNotice();
   updateCopyButtonState();
   toggleImageDownloadButtons(false);
   const btn = document.getElementById('lookupBtn');
@@ -143,7 +242,7 @@ function renderResults() {
   if (!_rows.length) {
     tbody.innerHTML = '<tr><td colspan="12" class="empty-state">No results</td></tr>';
     toggleImageDownloadButtons(false);
-    _hasRecheckRows = false;
+    renderStalePriceNotice();
     updateCopyButtonState();
     return;
   }
@@ -167,18 +266,22 @@ function renderResults() {
     }
     function fmtDualUsd(r) {
       if (r.price == null) return 'N/A';
-      if (r.sale_price != null) {
+      if (quotationDiscountPercent()) return `<span style="text-decoration:line-through;color:#9ca3af;font-size:10px;">$ ${r.price.toFixed(2)}</span><br><strong>$ ${quotationFinalPrice(r).toFixed(2)}</strong><br><span style="color:#16a34a;font-size:10px;font-weight:600;">${quotationDiscountPercent()}% off</span>`;
+      if (r.sale_price != null && r.sale_price < r.price) {
         const pct = Math.round((1 - r.sale_price / r.price) * 100);
-        if (pct > MAX_DISC_PCT) return `$ ${r.price.toFixed(2)} <span style="color:#92400E;font-size:10px;">&#9888; recheck</span>`;
         return `<span style="text-decoration:line-through;color:#9ca3af;font-size:10px;">$ ${r.price.toFixed(2)}</span><br><strong>$ ${r.sale_price.toFixed(2)}</strong><br><span style="color:#16a34a;font-size:10px;font-weight:600;">${pct}% off</span>`;
       }
       return `$ ${r.price.toFixed(2)}`;
     }
     function fmtDualInr(r, rate) {
       if (!rate || r.price == null) return '—';
-      if (r.sale_price != null) {
+      if (quotationDiscountPercent()) {
+        const caInr = (r.price * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+        const finalInr = (quotationFinalPrice(r) * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+        return `<span style="text-decoration:line-through;color:#9ca3af;font-size:10px;">₹ ${caInr}</span><br><strong>₹ ${finalInr}</strong><br><span style="color:#16a34a;font-size:10px;font-weight:600;">${quotationDiscountPercent()}% off</span>`;
+      }
+      if (r.sale_price != null && r.sale_price < r.price) {
         const pct = Math.round((1 - r.sale_price / r.price) * 100);
-        if (pct > MAX_DISC_PCT) return `₹ ${(r.price*rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})} <span style="color:#92400E;font-size:10px;">&#9888; recheck</span>`;
         const caInr = (r.price * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
         const spInr = (r.sale_price * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
         return `<span style="text-decoration:line-through;color:#9ca3af;font-size:10px;">₹ ${caInr}</span><br><strong>₹ ${spInr}</strong><br><span style="color:#16a34a;font-size:10px;font-weight:600;">${pct}% off</span>`;
@@ -187,19 +290,26 @@ function renderResults() {
     }
     const usd = fmtDualUsd(r);
     const inr = fmtDualInr(r, _rate);
-    const qty = r.qty !== '' && r.qty != null ? `${r.qty} Pcs` : '';
-    const link = r.url ? `<a href="${esc(r.url)}" target="_blank">Click here</a>` : '';
+    const Quantity = r.Quantity !== '' && r.Quantity != null ? `${r.Quantity} Pcs` : '';
+    // QUOTE_NO_EXT_LINKS_31OCT: the server blanks every non-Aeliya link; partner rows say Attached.
+    const link = r.photos_attached ? 'Attached' : r.url ? `<a href="${esc(r.url)}" target="_blank">Click here</a>` : '';
     if (r.url) _urlMap[sr] = r.url;
     const skuVal = r.sku || r.sku_input;
+    const age = Number(r.price_age_days);
+    const isStalePrice = r.price_age_days !== null && r.price_age_days !== undefined
+      && r.price_age_days !== '' && Number.isFinite(age) && age > 30;
+    const stalePriceBadge = isStalePrice
+      ? `<br><span class="stale-price-badge" title="Last recorded pricing: ${esc(r.price_last_updated || 'date unavailable')} (${age} days ago)">Price &gt; 30 days</span>`
+      : '';
     const safeSkuJs = esc(String(skuVal)).replace(/'/g, '&#39;');
     return `<tr class="row-ok" ondblclick="openURL(${sr})">
       <td class="center"><input type="checkbox" class="img-sel img-row-sel" data-sku="${esc(skuVal)}" checked onclick="event.stopPropagation();updateImageSelectionButtons();updateCopyButtonState()"></td>
-      <td class="center">${esc(skuVal)}</td>
+      <td class="center">${esc(skuVal)}${stalePriceBadge}</td>
       <td class="center">${sr}</td>
       <td class="left">${esc(r.title || '')}</td>
       <td class="center">${esc(r.condition || '')}</td>
       <td class="center" style="white-space:nowrap">${link}</td>
-      <td class="center">${esc(qty)}</td>
+      <td class="center">${esc(Quantity)}</td>
       <td class="center">${usd}</td>
       <td class="center">${inr}</td>
       <td class="center">Free</td>
@@ -207,30 +317,24 @@ function renderResults() {
       <td class="center"><button class="img-mini-btn" onclick="event.stopPropagation();openImgModal('single','${safeSkuJs}')">Download</button></td>
     </tr>`;
   }).join('');
+  renderStalePriceNotice();
   // Show/hide image download buttons
   const hasFound = _rows.some(r => r.found);
   toggleImageDownloadButtons(hasFound);
-  // Disable copy buttons if any row has discount > MAX_DISC_PCT
-  _hasRecheckRows = _rows.some(r => r.found && r.sale_price != null && r.price != null
-    && r.sale_price < r.price && Math.round((1 - r.sale_price / r.price) * 100) > MAX_DISC_PCT);
   updateCopyButtonState();
 }
 
 function updateCopyButtonState() {
   const warn = document.getElementById('recheckWarningBar');
   const rows = copyRows();
-  const hasZeroQuantity = rows.some(r => r.found && (r.qty === 0 || String(r.qty).trim() === '0'));
-  const hasRecheckRows = rows.some(r => r.found && r.sale_price != null && r.price != null
-    && r.sale_price < r.price && Math.round((1 - r.sale_price / r.price) * 100) > MAX_DISC_PCT);
-  const copyBlocked = hasRecheckRows || hasZeroQuantity;
+  const hasZeroQuantity = rows.some(r => r.found && (r.Quantity === 0 || String(r.Quantity).trim() === '0'));
+  const copyBlocked = hasZeroQuantity;
   document.querySelectorAll('.copy-action').forEach(function(btn) {
     btn.disabled = copyBlocked;
   });
   if (warn) {
     warn.style.display = copyBlocked ? 'block' : 'none';
-    warn.innerHTML = hasZeroQuantity
-      ? '<strong>&#9888; Copy Unavailable</strong> — Copying is disabled because one or more SKUs has zero available quantity.'
-      : '<strong>&#9888; Price Recheck Needed</strong> — One or more SKUs have a discount greater than 7%. Copy buttons are disabled. Please correct the price in the Pricing App first.';
+    warn.innerHTML = '<strong>&#9888; Copy Unavailable</strong> — Copying is disabled because one or more SKUs has zero available quantity.';
   }
 }
 
@@ -243,13 +347,7 @@ function copyRows() {
 
 function copyBlocked() {
   const rows = copyRows();
-  const hasZeroQuantity = rows.some(r => r.found && (r.qty === 0 || String(r.qty).trim() === '0'));
-  const hasRecheckRows = rows.some(r => r.found && r.sale_price != null && r.price != null
-    && r.sale_price < r.price && Math.round((1 - r.sale_price / r.price) * 100) > MAX_DISC_PCT);
-  if (hasRecheckRows) {
-    setCopyStatus('Copying is disabled until the price recheck is resolved.');
-    return true;
-  }
+  const hasZeroQuantity = rows.some(r => r.found && (r.Quantity === 0 || String(r.Quantity).trim() === '0'));
   if (hasZeroQuantity) {
     setCopyStatus('Copying is disabled because one or more SKUs has zero available quantity.');
     return true;
@@ -307,15 +405,16 @@ function buildHTMLTable(currency) {
   const thw = (w, extra) => `${th}width:${w}%;${extra||''}`;
 
   // Only treat as discount when sale_price < price (markup is not a discount)
-  const hasDiscount = rows.some(r => r.found && r.sale_price != null && r.price != null && r.sale_price < r.price);
+  const manualDiscount = quotationDiscountPercent();
+  const hasDiscount = !!manualDiscount || rows.some(r => r.found && r.sale_price != null && r.price != null && r.sale_price < r.price);
   // Separate valid discounts (≤7%) from error discounts (>7%)
   const _discPcts = rows.filter(r => r.found && r.sale_price != null && r.price != null && r.sale_price < r.price)
                          .map(r => Math.round((1 - r.sale_price / r.price) * 100));
-  const _validPcts = _discPcts.filter(p => p <= MAX_DISC_PCT);
-  const _hasRecheckRows = _discPcts.some(p => p > MAX_DISC_PCT);
-  const _discMaxPct = _validPcts.length ? Math.max(..._validPcts) : 0;
-  const _multiDiscount = _validPcts.length > 1 && new Set(_validPcts).size > 1;
-  const _discHeaderPct = _discMaxPct > 0 ? (_multiDiscount ? 'up to ' + _discMaxPct + '%' : _discMaxPct + '%') : '';
+  const _discMaxPct = _discPcts.length ? Math.max(..._discPcts) : 0;
+  const _multiDiscount = _discPcts.length > 1 && new Set(_discPcts).size > 1;
+  const _discHeaderPct = manualDiscount
+    ? `${manualDiscount}%`
+    : (_discMaxPct > 0 ? (_multiDiscount ? 'up to ' + _discMaxPct + '%' : _discMaxPct + '%') : '');
   const priceHdr = isINR ? 'Rate/Pcs (INR)' : 'Rate/Pcs (USD)';
 
   let html = `<table style="border-collapse:collapse;width:100%;">
@@ -325,7 +424,7 @@ function buildHTMLTable(currency) {
 <th style="${thw(20)};text-align:left">Description</th>
 <th style="${thw(9)}">Condition</th>
 <th style="${thw(8)}">Product Details &amp; Pictures</th>
-<th style="${thw(6)}">Available QTY</th>
+<th style="${thw(6)}">Available Quantity</th>
 <th style="${thw(hasDiscount?8:9)}">${priceHdr}</th>
 ${hasDiscount ? `<th style="${thw(7)}">Discount${_discHeaderPct ? '<br><span style="font-size:9pt;font-weight:normal;">' + _discHeaderPct + ' off</span>' : ''}</th><th style="${thw(8)}">Final Price</th>` : ''}
 <th style="${thw(6)}">Shipping</th>
@@ -356,18 +455,20 @@ ${hasDiscount ? `<td style="${tdD}">—</td><td style="${tdC}">—</td>` : ''}
     }
 
     let rateTd, discTd = '', finalTd = '';
-    if (hasDiscount) {
+    if (manualDiscount && r.price != null) {
+      const final = quotationFinalPrice(r), gap = r.price - final;
+      const base = isINR && rate ? r.price * rate : r.price;
+      const amount = isINR && rate ? gap * rate : gap;
+      const finalAmount = isINR && rate ? final * rate : final;
+      const sym = isINR ? '&#8377;&nbsp;' : '$&nbsp;';
+      const fmt = value => isINR ? value.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}) : value.toFixed(2);
+      rateTd = `<td style="${tdC}">${sym}${fmt(base)}</td>`;
+      discTd = `<td style="${tdD}"><strong>${sym}${fmt(amount)}</strong></td>`;
+      finalTd = `<td style="${tdC}"><strong>${sym}${fmt(finalAmount)}</strong></td>`;
+    } else if (hasDiscount) {
       // Only show actual discount (sale_price < price); markup rows show — in discount/final
       if (r.sale_price != null && r.price != null && r.sale_price < r.price) {
-        const rowPct = Math.round((1 - r.sale_price / r.price) * 100);
-        if (rowPct > MAX_DISC_PCT) {
-          // Discount exceeds max allowed — pricing error, show recheck warning
-          const tdWarn = `font-family:Calibri,Arial,sans-serif;font-size:10pt;color:#92400E;padding:6px 10px;border:1px solid #E0E0E0;vertical-align:middle;text-align:center;background:#FEF3C7;`;
-          let priceFmt = isINR && rate ? `&#8377;&nbsp;${(r.price*rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}` : `$&nbsp;${r.price.toFixed(2)}`;
-          rateTd  = `<td style="${tdC}">${priceFmt}</td>`;
-          discTd  = `<td style="${tdWarn}">&#9888; Price recheck needed</td>`;
-          finalTd = `<td style="${tdC}">—</td>`;
-        } else if (isINR && rate) {
+        if (isINR && rate) {
           const caI  = (r.price * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
           const spI  = (r.sale_price * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
           const dscI = ((r.price - r.sale_price) * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -400,15 +501,15 @@ ${hasDiscount ? `<td style="${tdD}">—</td><td style="${tdC}">—</td>` : ''}
       rateTd = `<td style="${tdC}">${priceStr}</td>`;
     }
 
-    const qty  = (r.qty !== '' && r.qty != null) ? `${r.qty} Pcs` : '';
-    const link = r.url ? `<a href="${escH(r.url)}" style="color:#1155CC;text-decoration:underline;">Click here</a>` : '';
+    const Quantity  = (r.Quantity !== '' && r.Quantity != null) ? `${r.Quantity} Pcs` : '';
+    const link = r.photos_attached ? 'Attached' : r.url ? `<a href="${escH(r.url)}" style="color:#1155CC;text-decoration:underline;">Click here</a>` : '';
     html += `<tr>
 <td style="${tdC}">${escH(r.sku || r.sku_input)}</td>
 <td style="${tdC}">${sr}</td>
 <td style="${tdL}">${escH(r.title || '')}</td>
 <td style="${tdC}">${escH(r.condition || '')}</td>
 <td style="${tdC};white-space:nowrap">${link}</td>
-<td style="${tdC}">${escH(qty)}</td>
+<td style="${tdC}">${escH(Quantity)}</td>
 ${rateTd}${discTd}${finalTd}
 <td style="${tdC}">Free</td>
 <td style="${tdC}">Ready Stock</td>
@@ -466,7 +567,7 @@ async function copyFormal(currency) {
       })
     ]);
     setCopyStatus(`✓ Formal ${currency} quotation copied — paste into Gmail / Outlook!`);
-    logCopy('formal_' + currency.toLowerCase(), copyRows().length);
+    logCopy('formal_' + currency.toLowerCase(), copyRows());
   } catch(e) {
     // Fallback: plain text
     navigator.clipboard.writeText(stripTags(html)).catch(()=>{});
@@ -486,9 +587,12 @@ async function copyFormalLetter(currency) {
   const isINR = currency === 'INR';
   const tableHtml = buildHTMLTable(currency);
 
-  const save5Line = !isINR
-    ? `<p style="${F}margin:12px 0 8px 0;"><span style="background:#FFE0A0;padding:5px 14px;border-radius:3px;display:inline-block;"><strong>Save up to 7% instantly by ordering through our e-Store. Simply click the product link(s) in the quotation table and complete your purchase today to enjoy this exclusive online discount.</strong></span></p>`
-    : '';
+  const manualDiscount = quotationDiscountPercent();
+  const save5Line = manualDiscount
+    ? `<p style="${F}margin:12px 0 8px 0;"><strong>The prices shown above include a ${manualDiscount}% discount calculated from the original price.</strong></p>`
+    : (!isINR
+      ? `<p style="${F}margin:12px 0 8px 0;"><span style="background:#FFE0A0;padding:5px 14px;border-radius:3px;display:inline-block;"><strong>Save up to 7% instantly by ordering through our e-Store. Simply click the product link(s) in the quotation table and complete your purchase today to enjoy this exclusive online discount.</strong></span></p>`
+      : '');
 
   const html = `<div style="${F}">
 <p style="margin:0 0 10px 0;">Dear Sir/Madam,</p>
@@ -510,7 +614,7 @@ ${save5Line}
       })
     ]);
     setCopyStatus(`✓ Full letter (${currency}) copied — paste into Gmail / Outlook!`);
-    logCopy('letter_' + currency.toLowerCase(), copyRows().length);
+    logCopy('letter_' + currency.toLowerCase(), copyRows());
   } catch(e) {
     navigator.clipboard.writeText(stripTags(html)).catch(()=>{});
     setCopyStatus('Copied as plain text (browser blocked HTML clipboard)');
@@ -530,7 +634,11 @@ function copyWA(currency) {
       return `Dear Sir/Madam,\nGreetings from Aeliya Marine Tech!\nBased on your request we are pleased to offer you the below product.\n\n*Product Name:* SKU ${r.sku_input} — NOT FOUND`;
     }
     let priceStr;
-    if (isINR && rate && r.price != null) {
+    if (quotationDiscountPercent() && r.price != null) {
+      const original = isINR && rate ? `₹ ${(r.price * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}` : `$ ${r.price.toFixed(2)}`;
+      const final = isINR && rate ? `₹ ${(quotationFinalPrice(r) * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}` : `$ ${quotationFinalPrice(r).toFixed(2)}`;
+      priceStr = `~${original}~ *${final}* (${quotationDiscountPercent()}% off)`;
+    } else if (isINR && rate && r.price != null) {
       if (r.sale_price != null) {
         const pct = Math.round((1 - r.sale_price / r.price) * 100);
         const caI = (r.price * rate).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -555,10 +663,10 @@ Greetings from Aeliya Marine Tech!
 Based on your request we are pleased to offer you the below product.
 
 *Product Name:* ${r.title}
-Product Details/Photos ${r.url || ''}
+Product Details/Photos ${r.photos_attached ? 'Attached' : (r.url || '')}
 
 *Price: ${priceStr}*
-Available Qty: ${r.qty ?? ''}
+Available Quantity: ${r.Quantity ?? ''}
 Condition: ${r.condition || ''}${gst}
 
 *Shipping: Free*
@@ -572,15 +680,18 @@ Thank you for showing your interest in our products.`;
   });
   const divider = '\n\n' + '─'.repeat(40) + '\n\n';
   navigator.clipboard.writeText(blocks.join(divider))
-    .then(() => { setCopyStatus(`✓ WhatsApp ${currency} message copied!`); logCopy('wa_' + currency.toLowerCase(), rows.length); })
+    .then(() => { setCopyStatus(`✓ WhatsApp ${currency} message copied!`); logCopy('wa_' + currency.toLowerCase(), rows); })
     .catch(() => setCopyStatus('Copy failed — try again'));
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-function logCopy(type, count) {
+function logCopy(type, rows) {
+  const discountPercent = quotationDiscountPercent();
+  const skus = rows.map(row => String(row.sku || row.sku_input || '').trim()).filter(Boolean);
   fetch('/api/log-copy', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({copy_type: type, sku_count: count})
+    body: JSON.stringify({copy_type: type, sku_count: rows.length, skus,
+      ...(discountPercent ? {discount_percent: discountPercent} : {})})
   }).catch(()=>{});
 }
 

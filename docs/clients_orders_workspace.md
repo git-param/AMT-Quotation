@@ -1,14 +1,14 @@
-# Clients & Orders workspace
+# Clients & PI workspace
 
 `/clients-orders` is the client directory and profile workspace. `/leads` remains
 a compatible alias. `/enquiries` bookmarks redirect into the workspace; historical
-enquiry APIs remain authorized and available for compatibility. Orders open in
+enquiry APIs remain authorized and available for compatibility. PI open in
 an embedded order editor inside the client profile, using the existing order
 module. There is no active enquiry creation screen in navigation.
 
 Client master fields, ownership, supervision, active VIEW/EDIT sharing, soft
 deletion, and management-only SKU removal retain their existing rules. Client
-profiles expose separate pending orders and complete orders, including PI references.
+profiles expose separate Pending PI and Completed PI, including PI references.
 Filters, pagination, totals, histories, exports, and writes use current client
 authorization. An inactive client remains readable; it cannot receive new orders.
 
@@ -21,7 +21,7 @@ any existing shipping/billing location into it; old addresses, status, business
 details and history remain preserved and compatible with existing APIs. Location
 is searchable with the client directory's existing authorization scope.
 
-Order creation/editing no longer asks for PI reference/date, payment terms or
+PI creation/editing no longer asks for PI reference/date, payment terms or
 status. Those server fields remain intact on existing records; new orders default
 to pending drafts. Native PI previews use the company payment terms when an order
 has no saved terms. Existing saved payment terms take precedence. Commercial
@@ -46,7 +46,7 @@ new immutable delivery version, and generated PIs keep their issued content.
 
 ## Completing item details before PI generation
 
-The order workspace now uses Items & PI, Order details, and History tabs. The
+The order workspace now uses Items & PI, PI details, and History tabs. The
 centered dialog has a fixed close header and a single scrolling document; small
 screens use item cards with visible HSN/condition inputs.
 
@@ -62,11 +62,11 @@ existing client permissions.
 `id`, `hsn_code` and `item_condition` values. Up to 50 active lines are updated
 atomically with current EDIT authorization and one complete revision. Prices,
 quantities, currencies, source links, and ownership are unchanged. Cross-order,
-removed, duplicate or invalid line IDs roll back the complete request. Order
+removed, duplicate or invalid line IDs roll back the complete request. PI
 responses expose `pi_line_requirements`; attempted issuance with incomplete item
 fields returns `code: pi_lines_incomplete` and a `missing_lines` list.
 
-## Order API
+## PI API
 
 `POST /api/orders` now accepts `client_id` without `enquiry_id`. The old
 `enquiry_id`/`source_line_ids` contract remains supported and checked against
@@ -121,7 +121,7 @@ returns to the editable page. Preview edits apply to the issued PI, leaving the
 source order intact. Seller/bank details, branding, currency and
 ownership cannot be supplied or overridden by preview edits.
 
-Orders, item lines and native PIs support USD, INR, AED (UAE dirham), GBP
+PI, item lines and native PIs support USD, INR, AED (UAE dirham), GBP
 (British pound) and EUR (euro). Admins set units per 1 USD under Configuration â†’
 Currency conversion rates. Missing rates block conversion with a specific
 configuration message; they never relabel an unconverted amount. Blank INR uses
@@ -136,8 +136,8 @@ Existing explicit international numbers remain editable and are preserved.
 Calling-code mappings follow the ITU E.164 country-code list:
 https://www.itu.int/dms_pub/itu-t/opb/sp/T-SP-E.164D-2016-PDF-E.pdf
 
-Before PDF print preview, generation or download, consignee country, complete
-PI number and purchase order number remain mandatory. Missing Tel/Phone, PIC
+Consignee country and the purchase order number are required for generation.
+New previews show `PI-PENDING`; a PI number is confirmed only when generating PDF/Excel. Missing Tel/Phone, PIC
 and Email produce a bottom-right warning and individual red `*required` labels
 in the editor and in generated PDF/Excel files, but generation can continue.
 Missing GST receives this warning and printed marker only for INR. Editor labels
@@ -168,8 +168,8 @@ and failed generation leaves its status unchanged. Users may move an issued
 order back to pending; retrying the same issued preview or downloading its files
 does not complete it again.
 
-Native renderers use `assets/PI-img/header.png`, `address.png`,
-`payment_options.png` and `signature.png`. Assets and company settings are frozen
+Native renderers use `assets/PI-img/header.png`, `payment_options.jpg` and
+`signature.png`; office locations come from `COMPANY_PI_PROFILE`. Assets and company settings are frozen
 in each snapshot. No reference workbook, Excel installation, VBA, country lists
 or helper worksheets are needed for native generation. PDF uses A4 margins,
 a single branding/title box and page numbers; long content and up to 50 lines paginate.
@@ -188,21 +188,25 @@ Dividers below the title/payment terms, above notify details and around shipping
 totals match the marked layout. Continuation pages do not repeat the branding
 header. Payment/signature images follow the terms above the address strip.
 
-Company seller/bank/payment/tax/terms configuration lives in the singleton
-`company_pi_settings` table. It is company-owned, never a client/order input.
-For an existing deployment, install `requirements.txt`, back up the database,
-apply migration 18, then explicitly import its configured historical workbooks
-once:
+Company seller/bank/payment/tax/terms configuration lives in
+`backend/orders/company_profile.py` as the editable `COMPANY_PI_PROFILE`
+constant. It is company-owned, never a client/order input. Change that file
+and restart the application before generating new PIs.
+The three bottom office locations are configured in its `office_addresses`
+list and are rendered as one horizontal strip in the preview, PDF, and Excel
+exports.
+
+The old database table and import command remain only for compatibility with
+existing deployments and are not read during normal native PI generation. The
+legacy import command is:
 
 ```powershell
 python -m backend.orders.company import-legacy
 ```
 
-The command reads `PI_TEMPLATE_USD` and `PI_TEMPLATE_INR` from `backend/.env`,
-validates the established company layouts, copies settings and records an audit
-entry. It does not run during native generation. Missing company configuration
-blocks preview with an actionable error. Re-importing deliberately updates the
-company configuration; issued snapshots and files remain unchanged.
+It reads the historical workbooks and updates the compatibility table; native PI
+generation does not read that table or require those workbooks. Issued snapshots
+and files remain unchanged when the constants are edited.
 
 Conversion retains the existing explicit rule: enter INR per 1 USD; multiply
 USD to INR and divide INR to USD. Converted unit prices round HALF_UP to two
@@ -281,3 +285,52 @@ provenance, idempotent issuance, stale previews, live permissions, long document
 and formula-safe XLSX cells. Browser checks exercise editable previews, exact PDF
 preview and both download buttons. Excel also opened and printed the generated
 native USD/INR workbooks with macros disabled.
+
+
+### SKU editing and maximum PI discount
+
+Lookup SKU details are fixed for Sales Executives: quantity and UoM are editable.
+Admins (including the legacy `manager` role) and Sales TLs can edit lookup
+metadata and rates. Manual lines retain their editable details. The persisted
+source flag and catalog snapshots cannot be changed through an item update.
+Catalog additions are verified against server lookup results before saving.
+
+Admins configure **Maximum PI discount** in Configuration (0–100%, two decimal
+places). The default is 0% until configured. This cap applies to every role,
+percentage and fixed-amount discounts, visible and hidden discounts, and rate
+reductions. Fixed SKU amounts are checked per targeted line; total discounts
+exclude freight, bank charges and tax. Combined price reductions and discounts
+must also stay within the cap. Amount comparisons use Decimal arithmetic with currency-cent rounding.
+
+Migration 39 adds immutable price/currency baselines. Existing lines start with
+their saved rate at upgrade; new lines capture their original agreed rate.
+Repeated edits cannot reset that baseline. Invoice save, calculation, unsaved
+print and issue paths enforce the policy. Existing issued documents remain
+available as historical snapshots. Rejected over-limit attempts are recorded as
+`discount_limit_exceeded` after rollback and highlighted light red in Audit Logs.
+Only admins can change the limit, and those setting changes are audited too.
+
+
+### PI numbering and generation serialization
+
+Opening, updating, calculating, printing, or closing a preview does not increment
+the PI counter or write a provisional number to the order. A new preview shows
+`PI-PENDING`. Clicking Generate PDF or Generate XLSX reads the current next
+number and generator department prefix from the database. The same confirmed
+reference is written into both files, the invoice snapshot, preview and order.
+The counter advances only in the transaction that stores both successfully
+rendered files. Rendering or commit failure does not consume a number.
+
+Native and legacy generation share a per-database filesystem lock, covering
+threads and worker processes on this application's single-host SQLite deployment.
+A busy generator returns HTTP 202 with `status: waiting`; the preview keeps its
+loading indicator and disabled controls while retrying. The operating system
+releases the lock on worker exit. Keep the `.pi-generation.lock` file in place;
+file existence does not indicate that generation is active.
+
+PDF/Excel rendering runs outside the SQLite writer transaction, so unrelated
+writes remain available. Before committing, generation rechecks access, source
+state, the discount policy, counter and department prefix. A configuration or
+source change rejects the stale generation without saving mismatched files.
+Retries of the same issued preview and downloads reuse its confirmed invoice.
+Editing an existing saved invoice retains that invoice's confirmed reference.

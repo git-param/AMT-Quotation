@@ -11,6 +11,16 @@ CONTACT_LINE = re.compile(r'^\s*(?:GST(?:IN|\s*(?:No\.?|Number))?|Tel(?:/Phone)?
 COPIED_CONTACT = re.compile(r'^\s*(?:GST(?:IN|\s*(?:No\.?|Number))?|Tel(?:/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:', re.I)
 
 
+def party_country(value, fallback=''):
+    """Read an explicitly saved party country before using a structured fallback."""
+    value = str(value or '')
+    explicit = re.search(r'^\s*Country[ \t]*:[ \t]*(.+)$', value, re.I | re.M)
+    if explicit:
+        return explicit[1].strip().upper()
+    return next((line.strip().upper() for line in value.splitlines()[1:]
+                 if line.strip().upper() in COUNTRIES), str(fallback or '').strip().upper())
+
+
 def phone_block(value, country):
     """Add a calling code to national numbers; retain explicit international edits."""
     prefix = CALLING_CODES.get(str(country).strip().upper())
@@ -31,18 +41,44 @@ def phone_block(value, country):
     return re.sub(r'^\s*(?:Tel/Phone|Tel|Telephone|Phone)\s*:[ \t]*(.*)$', replace, value, flags=re.I|re.M)
 
 
-def address_only(value):
-    return '\n'.join(line for i,line in enumerate(value.splitlines()) if not i or (
-        not COPIED_CONTACT.match(line) and not re.match(r'^\s*Country\s*:',line,re.I)
-        and line.strip().upper() not in COUNTRIES)).rstrip()
+def address_only(value, country=''):
+    lines = []
+    for index, line in enumerate(value.splitlines()):
+        is_country = (re.match(r'^\s*Country\s*:', line, re.I)
+                      or (index > 0 and line.strip().upper() in COUNTRIES)
+                      or (country and line.strip().upper() == str(country).strip().upper()))
+        if index == 0:
+            if not is_country:
+                lines.append(line)
+        elif not is_country and not COPIED_CONTACT.match(line):
+            lines.append(line)
+    return '\n'.join(lines).rstrip()
 
 
-def party_parts(value):
+def party_parts(value, country=''):
     """Keep company/address text above country and contact text."""
     lines = value.splitlines()
-    boundary = next((i for i, line in enumerate(lines) if i and (
-        not line.strip() or re.match(r'^\s*Country\s*:', line, re.I)
-        or CONTACT_LINE.match(line) or line.strip().upper() in COUNTRIES)), len(lines))
+    first_is_country = bool(lines and (
+        re.match(r'^\s*Country\s*:', lines[0], re.I)
+        or (country and lines[0].strip().upper() == str(country).strip().upper())))
+    if first_is_country:
+        country_line = lines[0].strip()
+        if not re.match(r'^\s*Country\s*:', country_line, re.I):
+            country_line = 'Country: ' + country_line
+        address, contacts = [], []
+        for line in lines[1:]:
+            if not line.strip() or re.match(r'^\s*Country\s*:', line, re.I) or line.strip().upper() in COUNTRIES:
+                continue
+            if CONTACT_LINE.match(line):
+                contacts.append(line)
+            else:
+                address.append(line)
+        return '\n'.join(address).rstrip(), '\n'.join([country_line, *contacts]).strip()
+    boundary = next((i for i, line in enumerate(lines) if (
+        (i == 0 and (re.match(r'^\s*Country\s*:', line, re.I) or
+                     (country and line.strip().upper() == str(country).strip().upper()))) or
+        (i > 0 and (not line.strip() or re.match(r'^\s*Country\s*:', line, re.I)
+        or CONTACT_LINE.match(line) or line.strip().upper() in COUNTRIES)))), len(lines))
     return '\n'.join(lines[:boundary]).rstrip(), '\n'.join(lines[boundary:]).lstrip()
 
 
@@ -53,7 +89,11 @@ def country_block(value, country, previous=()):
     known = COUNTRIES | {str(item).strip().upper() for item in previous if item}
     result, inserted = [], False
     for index, line in enumerate(value.splitlines()):
-        if index and (re.match(r'^\s*Country\s*:', line, re.I) or line.strip().upper() in known):
+        if index == 0 and (re.match(r'^\s*Country\s*:', line, re.I)
+                           or line.strip().upper() == str(country).strip().upper()):
+            result.append('Country: ' + country)
+            inserted = True
+        elif index and (re.match(r'^\s*Country\s*:', line, re.I) or line.strip().upper() in known):
             if not inserted:
                 result.append(country)
                 inserted = True

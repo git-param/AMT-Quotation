@@ -146,15 +146,26 @@ function drawPieChart(canvasId, labels, values) {
 }
 
 // ── Load stats ───────────────────────────────────────────────────────────────
-async function loadStats() {
+let _loadingStats = false, _statsAt = 0, _cacheKey = null;
+async function loadStats(prefetch) {
+  if (_loadingStats) return;
+  _loadingStats = true;
+  const button = document.getElementById('refreshBtn');
+  if (button) { button.classList.add('is-loading'); button.disabled = true; }
   try {
-    const resp = await fetch('/api/manager/stats');
+    let resp = prefetch && typeof prefetch.then === 'function' ? await prefetch : null;
+    if (!resp) resp = await fetch('/api/manager/stats');
     if (!resp.ok) { showAccessError(resp.status); return; }
     _lastStats = await resp.json();
+    _statsAt = Date.now();
     renderStats(_lastStats);
+    try { if (_cacheKey) sessionStorage.setItem(_cacheKey, JSON.stringify(_lastStats)); } catch (_) {}
     document.getElementById('lastUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch (e) {
     console.error(e);
+  } finally {
+    _loadingStats = false;
+    if (button) { button.classList.remove('is-loading'); button.disabled = false; }
   }
 }
 
@@ -239,7 +250,15 @@ function esc(s) {
 }
 
 // ── Tabs ─────────────────────────────────────────────────────────────────────
-function showTab(name) {
+const TAB_META = {
+  overview: ['Team activity at a glance', 'See how your team is using the quotation tool today.'],
+  users: ['Team & access', 'Find people, manage accounts, departments and passwords.'],
+  roles: ['Roles & permissions', 'Choose which parts of AMT each role can access. Updates take effect immediately.'],
+};
+const _tabLoaded = {};
+function showTab(name, options = {}) {
+  const button = document.querySelector(`.tab[data-tab="${name}"]`);
+  if (!TAB_META[name] || !button || button.hidden) name = 'overview';
   document.querySelectorAll('.tab').forEach(tab => {
     const on = tab.dataset.tab === name;
     tab.classList.toggle('is-active', on);
@@ -247,22 +266,59 @@ function showTab(name) {
   });
   document.getElementById('viewOverview').hidden = name !== 'overview';
   document.getElementById('viewUsers').hidden = name !== 'users';
-  document.getElementById('dashboardTitle').textContent = name === 'users' ? 'Team & access' : 'Team activity at a glance';
-  document.getElementById('dashboardSubtitle').textContent = name === 'users'
-    ? 'Manage user accounts, departments, and access for your team.'
-    : 'See how your team is using the quotation tool today.';
-  document.getElementById('activityActions').hidden = name === 'users';
+  document.getElementById('viewRoles').hidden = name !== 'roles';
+  document.getElementById('dashboardTitle').textContent = TAB_META[name][0];
+  document.getElementById('dashboardSubtitle').textContent = TAB_META[name][1];
+  document.getElementById('activityActions').hidden = name !== 'overview';
   if (name === 'overview' && _lastStats) drawCharts(_lastStats);   // canvases need a visible box
+  // Users and roles are only fetched the first time their tab is opened.
+  if (name === 'users' && !_tabLoaded.users) {
+    _tabLoaded.users = true;
+    loadUsers().then(ok => { if (ok === false) _tabLoaded.users = false; });
+  }
+  if (name === 'roles' && !_tabLoaded.roles && window.AMTRoles) {
+    _tabLoaded.roles = true;
+    window.AMTRoles.load();
+  }
+  if (options.updateHash !== false) {
+    try { history.replaceState(null, '', name === 'overview' ? location.pathname + location.search : '#' + name); } catch (_) {}
+  }
 }
 document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
+document.getElementById('tabs').addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  const tabs = [...document.querySelectorAll('.tab')].filter(tab => !tab.hidden);
+  const index = tabs.indexOf(document.activeElement);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+  next.focus(); showTab(next.dataset.tab);
+});
+
+// Account tools (add user / reset password) switch
+function showAccountTool(name) {
+  const add = name === 'add';
+  document.getElementById('paneAdd').hidden = !add;
+  document.getElementById('paneReset').hidden = add;
+  for (const [id, on] of [['segAdd', add], ['segReset', !add]]) {
+    const el = document.getElementById(id);
+    el.classList.toggle('is-active', on);
+    el.setAttribute('aria-selected', String(on));
+  }
+}
+document.getElementById('segAdd').onclick = () => showAccountTool('add');
+document.getElementById('segReset').onclick = () => showAccountTool('reset');
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
 let _currentUserId = null;
+let _currentUserRole = null;
 function showAccessError(status) {
   document.getElementById('accessStatus').textContent = status === 401
     ? 'Session ended. Please sign in again.' : 'Access denied for your role.';
   document.getElementById('dashboardContent').hidden = true;
 }
+// Start the stats request immediately, in parallel with the permission check.
+const _earlyStats = fetch('/api/manager/stats').catch(() => null);
 fetch('/api/me').then(async response => {
   if (!response.ok) { showAccessError(response.status); return; }
   const user = await response.json();
@@ -271,12 +327,27 @@ fetch('/api/me').then(async response => {
   document.getElementById('sourcesLink').style.display = user.permissions.includes('sources.manage') ? 'inline-flex' : 'none';
   document.getElementById('accessLink').style.display = user.permissions.includes('leads.share_manage') ? 'inline-flex' : 'none';
   _currentUserId = user.id;
+  _currentUserRole = user.role;
   const manage = user.permissions.includes('users.manage');
+  const rolesManage = user.permissions.includes('roles.manage');
   document.getElementById('dashboardContent').hidden = false;
-  document.getElementById('tabs').hidden = !manage;        // tabs only make sense with 2+ views
-  loadStats();
-  if (manage) loadUsers();
-  setInterval(loadStats, 60000);                           // auto-refresh every 60s
+  document.querySelector('.tab[data-tab="users"]').hidden = !manage;
+  document.querySelector('.tab[data-tab="roles"]').hidden = !rolesManage;
+  document.getElementById('tabs').hidden = !(manage || rolesManage);   // tabs only make sense with 2+ views
+  // Paint the last known numbers straight away, then refresh them.
+  _cacheKey = 'amt_mgr_stats:' + user.id;
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(_cacheKey) || 'null');
+    if (cached && cached.today) { _lastStats = cached; renderStats(cached); }
+  } catch (_) {}
+  loadStats(_earlyStats);
+  const wanted = (location.hash || '').slice(1);
+  if (wanted && wanted !== 'overview') showTab(wanted, {updateHash: false});
+  // Auto-refresh only while the Activity tab is on screen and the page is visible.
+  setInterval(() => { if (!document.hidden && !document.getElementById('viewOverview').hidden) loadStats(); }, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !document.getElementById('viewOverview').hidden && Date.now() - _statsAt > 60000) loadStats();
+  });
 }).catch(() => { document.getElementById('accessStatus').textContent = 'Unable to load permissions. Reload to retry.'; });
 
 let _resizeTimer;
@@ -288,52 +359,109 @@ window.addEventListener('resize', () => {
 // ── User management ───────────────────────────────────────────────────────────
 let _users = [];
 let _departments = [];
+let _roles = {};
 let _selectedUserId = null;
 let _savingUser = false;
-const userRoleLabels = {user: 'Sales Executive', manager: 'Admin', sales_executive: 'Sales Executive', sales_tl: 'Sales TL', admin: 'Admin'};
+const userRoleLabels = {user: 'Quotation User', manager: 'Manager', sales_executive: 'Sales Executive', sales_tl: 'Sales TL', admin: 'Admin'};
+
+const roleLabel = code => _roles[code] || userRoleLabels[code] || code;
+const avatarHue = name => [...String(name)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const initials = name => String(name).trim().split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase() || '?';
 
 async function loadUsers() {
   const resp = await fetch('/api/manager/users').catch(() => null);
-  if (!resp) { showMsg(document.getElementById('deleteMsg'), 'Unable to load users. Reload to retry.', false); return; }
-  if (!resp.ok) { showAccessError(resp.status); return; }
+  if (!resp) { showMsg(document.getElementById('deleteMsg'), 'Unable to load users. Reload to retry.', false); return false; }
+  if (!resp.ok) { showAccessError(resp.status); return false; }
   const data = await resp.json();
   _users = data.users || [];
   _departments = data.departments || [];
+  _roles = data.roles || userRoleLabels;
+  const roleOptions = Object.entries(_roles).filter(([code]) =>
+    _currentUserRole === 'admin' || (code !== 'admin' && code !== 'manager'));
+  const newRole = document.getElementById('newRole');
+  const selectedNewRole = newRole.value;
+  newRole.replaceChildren(...roleOptions.map(([code, label]) => new Option(label, code)));
+  if (roleOptions.some(([code]) => code === selectedNewRole)) newRole.value = selectedNewRole;
   const departmentInput = document.getElementById('newDepartment');
   const currentDepartment = departmentInput.value;
   fillDepartmentOptions(departmentInput, currentDepartment);
-  const tbody = document.getElementById('usersList');
+  const filter = document.getElementById('userRoleFilter');
+  const selectedFilter = filter.value;
+  filter.replaceChildren(new Option('All roles', ''), ...Object.entries(_roles).map(([code, label]) => new Option(label, code)));
+  if ([...filter.options].some(o => o.value === selectedFilter)) filter.value = selectedFilter;
+  renderActiveUsers();
+  renderUserRows(document.getElementById('inactiveUsersList'), _users.filter(user => !user.is_active), 'No inactive users.', 4);
+  document.getElementById('inactiveUserCount').textContent = String(_users.filter(user => !user.is_active).length);
+  document.getElementById('resetUserId').replaceChildren(..._users
+    .filter(user => user.is_active)
+    .map(user => new Option(user.username, user.id)));
+  return true;
+}
+
+function renderActiveUsers() {
+  const query = document.getElementById('userSearch').value.trim().toLowerCase();
+  const role = document.getElementById('userRoleFilter').value;
+  const active = _users.filter(user => user.is_active);
+  const shown = active.filter(user => (!role || user.role === role) &&
+    (!query || [user.username, user.department, roleLabel(user.role)].some(v => String(v || '').toLowerCase().includes(query))));
+  renderUserRows(document.getElementById('usersList'), shown, active.length ? 'No users match your search.' : 'No active users.', 4);
+  document.getElementById('activeUserCount').textContent = String(active.length);
+  document.getElementById('userCountNote').textContent = active.length
+    ? `Showing ${shown.length} of ${active.length} active ${active.length === 1 ? 'user' : 'users'}` : '';
+}
+document.getElementById('userSearch').addEventListener('input', renderActiveUsers);
+document.getElementById('userRoleFilter').addEventListener('change', renderActiveUsers);
+
+function renderUserRows(tbody, users, emptyText, columns) {
   tbody.replaceChildren();
-  _users.forEach(user => {
+  users.forEach(user => {
     const row = document.createElement('tr');
     row.className = 'user-row';
     const name = document.createElement('td');
+    const cell = document.createElement('div');
+    cell.className = 'mg-user-cell';
+    const avatar = document.createElement('span');
+    avatar.className = 'mg-avatar';
+    avatar.style.setProperty('--h', avatarHue(user.username));
+    if (user.profile_photo) {
+      const photo = document.createElement('img'); photo.src = user.profile_photo; photo.alt = '';
+      photo.className = 'mg-avatar mg-avatar-photo'; cell.append(photo);
+    } else { avatar.textContent = initials(user.username); cell.append(avatar); }
+    avatar.setAttribute('aria-hidden', 'true');
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'user-name-button';
     button.textContent = user.username;
     button.setAttribute('aria-label', `View details for ${user.username}`);
     button.setAttribute('aria-haspopup', 'dialog');
-    name.append(button);
+    cell.append(button);
+    name.append(cell);
     const role = document.createElement('td');
-    role.textContent = userRoleLabels[user.role] || user.role;
-    const status = document.createElement('td');
     const badge = document.createElement('span');
-    badge.className = `account-status ${user.is_active ? 'is-active' : 'is-inactive'}`;
-    badge.textContent = user.is_active ? 'Active' : 'Inactive';
-    status.append(badge);
-    row.append(name, role, status);
+    badge.className = `mg-role mg-role-${String(user.role).replace(/[^a-z_]/gi, '')}`;
+    badge.textContent = roleLabel(user.role);
+    role.append(badge);
+    const dept = document.createElement('td');
+    dept.className = 'mg-col-dept mg-dept';
+    dept.textContent = user.department || '—';
+    const go = document.createElement('td');
+    go.className = 'mg-col-go';
+    go.setAttribute('aria-hidden', 'true');
+    go.textContent = '›';
+    row.append(name, role, dept, go);
     row.onclick = () => openUserDetails(user.id);
     tbody.append(row);
   });
-  if (!_users.length) {
+  if (!users.length) {
     const row = document.createElement('tr');
     const cell = document.createElement('td');
-    cell.colSpan = 3; cell.className = 'empty'; cell.textContent = 'No users found.';
+    cell.colSpan = columns; cell.className = 'empty'; cell.textContent = emptyText;
     row.append(cell); tbody.append(row);
   }
-  document.getElementById('resetUserId').replaceChildren(..._users.map(u => new Option(u.username, u.id)));
 }
+
+document.getElementById('showInactiveUsers').onclick = () => document.getElementById('inactiveUsersDialog').showModal();
+document.getElementById('closeInactiveUsers').onclick = () => document.getElementById('inactiveUsersDialog').close();
 
 function fillDepartmentOptions(select, selected = '') {
   select.replaceChildren(new Option(_departments.length ? 'Choose department' : 'Add departments in Configuration', ''),
@@ -346,6 +474,10 @@ function openUserDetails(id) {
   if (!user) return;
   _selectedUserId = id;
   document.getElementById('userDetailsTitle').textContent = user.username;
+  const identityIcon = document.querySelector('#userDetailsDialog .profile-icon');
+  identityIcon.replaceChildren();
+  if (user.profile_photo) { const photo = document.createElement('img'); photo.src=user.profile_photo; photo.alt=''; photo.className='team-profile-photo'; identityIcon.append(photo); }
+  else { const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.7');const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2');const head=document.createElementNS('http://www.w3.org/2000/svg','circle');head.setAttribute('cx','12');head.setAttribute('cy','8');head.setAttribute('r','4');svg.append(head,path);identityIcon.append(svg); }
   document.getElementById('userDetailsMsg').className = 'msg';
   document.getElementById('editUserForm').hidden = true;
   document.getElementById('userDetailsActions').hidden = false;
@@ -360,8 +492,10 @@ function openUserDetails(id) {
   const date = new Date((user.created_at || '').replace(' ', 'T'));
   const values = [
     ['User ID', user.id], ['Name / username', user.username],
+    ['Profile photo', user.profile_photo ? 'Set' : 'Not set'],
+    ['Email', user.email || 'Not provided'],
     ['Department', user.department || 'Not assigned'],
-    ['Role', userRoleLabels[user.role] || user.role],
+    ['Role', _roles[user.role] || userRoleLabels[user.role] || user.role],
     ['Supervisor', supervisor ? supervisor.username : user.supervisor_user_id ? 'Unavailable supervisor' : 'Unassigned'],
     ['Created', Number.isNaN(date.getTime()) ? 'Not recorded' : date.toLocaleString('en-GB')],
     ['Status', user.is_active ? 'Active' : 'Inactive'],
@@ -380,12 +514,14 @@ function editSelectedUser() {
   const user = _users.find(u => u.id === _selectedUserId);
   if (!user) return;
   document.getElementById('editUsername').value = user.username;
+  document.getElementById('editEmail').value = user.email || '';
   fillDepartmentOptions(document.getElementById('editDepartment'), user.department);
   document.getElementById('editPhoneCountryCode').value = user.phone_country_code || '';
   document.getElementById('editPhoneNumber').value = user.phone_number || '';
   const roles = document.getElementById('editRole');
-  const choices = {sales_executive: 'Sales Executive', sales_tl: 'Sales TL', admin: 'Admin'};
-  if (!Object.hasOwn(choices, user.role)) choices[user.role] = userRoleLabels[user.role] || user.role;
+  const choices = Object.fromEntries(Object.entries(_roles).filter(([code]) =>
+    _currentUserRole === 'admin' || (code !== 'admin' && code !== 'manager')));
+  if (!Object.hasOwn(choices, user.role)) choices[user.role] = _roles[user.role] || userRoleLabels[user.role] || user.role;
   roles.replaceChildren(...Object.entries(choices).map(([code, label]) => new Option(label, code)));
   roles.value = user.role;
   roles.disabled = user.id === _currentUserId;
@@ -394,7 +530,7 @@ function editSelectedUser() {
   status.disabled = user.id === _currentUserId;
   const supervisor = document.getElementById('editSupervisor');
   supervisor.replaceChildren(new Option('Unassigned', ''), ..._users
-    .filter(u => u.id !== user.id && u.role === 'sales_tl' && u.is_active)
+    .filter(u => u.id !== user.id && (user.role === 'sales_tl' ? u.role === 'manager' : ['sales_tl','manager'].includes(u.role)) && u.is_active)
     .map(u => new Option(u.username, u.id)));
   if (user.supervisor_user_id && ![...supervisor.options].some(o => Number(o.value) === user.supervisor_user_id)) {
     supervisor.add(new Option('Unavailable supervisor', user.supervisor_user_id));
@@ -409,7 +545,7 @@ function editSelectedUser() {
 
 function updateEditSupervisor() {
   const disabled = document.getElementById('editStatus').value !== '1' ||
-    !['user', 'sales_executive'].includes(document.getElementById('editRole').value);
+    !['user', 'sales_executive', 'sales_tl'].includes(document.getElementById('editRole').value);
   const supervisor = document.getElementById('editSupervisor');
   supervisor.disabled = disabled;
   if (disabled) supervisor.value = '';
@@ -467,6 +603,7 @@ document.getElementById('editUserForm').onsubmit = async event => {
   const msg = document.getElementById('userDetailsMsg');
   const body = {
     username: document.getElementById('editUsername').value.trim(),
+    email: document.getElementById('editEmail').value.trim(),
     department: document.getElementById('editDepartment').value.trim(),
     role: document.getElementById('editRole').value,
     is_active: Number(document.getElementById('editStatus').value),
@@ -498,6 +635,7 @@ document.getElementById('editUserForm').onsubmit = async event => {
 
 async function addUser() {
   const username = document.getElementById('newUsername').value.trim();
+  const email = document.getElementById('newEmail').value.trim();
   const password = document.getElementById('newPassword').value.trim();
   const role     = document.getElementById('newRole').value;
   const department = document.getElementById('newDepartment').value.trim();
@@ -505,7 +643,7 @@ async function addUser() {
   msg.className  = 'msg';
 
   if (!username || !password) { showMsg(msg, 'Username and password are required', false); return; }
-  if (password.length < 12) { showMsg(msg, 'Password must be at least 12 characters', false); return; }
+  if (password.length < 8) { showMsg(msg, 'Password must be at least 8 characters', false); return; }
   if (!department) { showMsg(msg, 'Department is required', false); document.getElementById('newDepartment').focus(); return; }
   if (department.length > 100) { showMsg(msg, 'Department must be 100 characters or fewer', false); return; }
   let phone;
@@ -514,13 +652,14 @@ async function addUser() {
 
   const resp = await fetch('/api/manager/users/add', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ username, password, role, department, ...phone })
+    body: JSON.stringify({ username, password, role, department, email, ...phone })
   });
   if ([401, 403].includes(resp.status)) { showAccessError(resp.status); return; }
   const data = await resp.json();
   if (resp.ok) {
     showMsg(msg, `User "${username}" added successfully`, true);
     document.getElementById('newUsername').value = '';
+    document.getElementById('newEmail').value = '';
     document.getElementById('newPassword').value = '';
     document.getElementById('newDepartment').value = '';
     document.getElementById('newPhoneCountryCode').value = '';
@@ -550,7 +689,7 @@ async function resetPassword() {
   const msg      = document.getElementById('resetMsg');
   msg.className  = 'msg';
 
-  if (!password || password.length < 12) { showMsg(msg, 'Password must be at least 12 characters', false); return; }
+  if (!password || password.length < 8) { showMsg(msg, 'Password must be at least 8 characters', false); return; }
 
   const resp = await fetch(`/api/manager/users/${uid}/reset-password`, {
     method: 'POST', headers: {'Content-Type':'application/json'},

@@ -7,6 +7,7 @@ from backend.common.skus import duplicate_skus, enforce_sku_lookup_limit
 from backend.database import log_search, log_copy
 from backend.quotation_tool.shopify import fetch_sku, fetch_skus_batch, get_inr_rate, _sku_cache, _sku_lock, _token_cache, _token_lock
 from backend.quotation_tool.blog_lookup import fill_missing
+from backend.quotation_tool.link_policy import scrub_row
 from backend.quotation_tool.quote_builder import _q_build_table, _q_strip_tags
 from backend.quotation_tool.price_history import price_age_map
 from backend.quotation_tool.quote_lines import log_quote_lines
@@ -72,6 +73,10 @@ def _lookup_rows(skus_raw):
             d = found_map.get(sku.upper())
             if d is None:
                 d = fetch_sku(sku)
+            elif d.get('found') and not d.get('condition'):
+                refreshed = fetch_sku(sku, refresh=True)
+                if refreshed.get('found'):
+                    d = refreshed
             results.append({'sku_input': sku, **d})
         except Exception as e:
             results.append({'sku_input': sku, 'found': False, 'error': str(e)[:120]})
@@ -87,6 +92,7 @@ def _lookup_rows(skus_raw):
         age = ages.get(row['sku_input'].upper())
         row['price_last_updated'] = age['last_priced'] if age else None
         row['price_age_days'] = age['days'] if age else None
+        scrub_row(row)
     return results
 
 
@@ -153,9 +159,21 @@ def api_log_copy():
     user_name = request_actor_name()
     copy_type = data.get('copy_type', '')
     sku_count = int(data.get('sku_count', 0))
+    discount_percent = data.get('discount_percent')
+    if discount_percent is not None:
+        try:
+            discount_percent = int(discount_percent)
+        except (TypeError, ValueError):
+            return jsonify(error='Invalid quotation discount.'), 400
+        if discount_percent not in (5, 6, 7):
+            return jsonify(error='Invalid quotation discount.'), 400
+    submitted_skus = data.get('skus', [])
+    if not isinstance(submitted_skus, list):
+        return jsonify(error='Invalid copied SKU list.'), 400
+    skus = [str(sku).strip()[:100] for sku in submitted_skus[:50] if str(sku).strip()]
     threading.Thread(
         target=log_copy,
-        args=(user_name, _get_ip(), copy_type, sku_count),
+        args=(user_name, _get_ip(), copy_type, sku_count, discount_percent, skus),
         daemon=True
     ).start()
     return jsonify({'ok': True})
@@ -169,5 +187,4 @@ def api_clear_cache():
     with _token_lock:
         _token_cache.update(token=None, expires=0)
     return jsonify({'ok': True})
-
 

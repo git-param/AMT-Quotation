@@ -12,6 +12,7 @@ from backend.common.auth import authenticated_required, get_current_user, login_
 from backend.common.skus import MAX_SKU_LOOKUP_LIMIT, sku_lookup_limit
 from backend.config import FRONTEND_DIR
 from backend.database import get_db
+from backend.security.audit import record_action
 
 bp = Blueprint('settings', __name__)
 
@@ -38,11 +39,9 @@ def save_sku_lookup_limit():
                 "INSERT INTO app_settings(key,value) VALUES('sku_lookup_limit',?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(value),)
             )
-            connection.execute(
-                "INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) "
-                "VALUES(?,?,'sku_lookup_limit_update','app_settings','sku_lookup_limit',?)",
-                (user['id'], user['username'], json.dumps({'before': before, 'after': value})),
-            )
+            record_action('sku_lookup_limit_update', 'app_settings', 'sku_lookup_limit',
+                          {'before': before, 'after': value}, actor=user,
+                          connection=connection)
         return jsonify(max_sku_lookup=value)
     finally:
         connection.close()
@@ -67,8 +66,8 @@ def read_currency_rates():
 @permission_required('users.manage')
 def save_currency_rates():
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {'rates'} or not isinstance(data['rates'], dict) or set(data['rates']) - {'INR','AED','GBP','EUR'}:
-        return jsonify(error='Provide INR, AED, GBP and EUR rates per 1 USD.'), 400
+    if not isinstance(data, dict) or set(data) != {'rates'} or not isinstance(data['rates'], dict) or set(data['rates']) - {'INR','AED','GBP','EUR','SGD'}:
+        return jsonify(error='Provide INR, AED, GBP, EUR and SGD rates per 1 USD.'), 400
     rates = {}
     for code, value in data['rates'].items():
         if not isinstance(value, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,6})?', value) or not 0 < Decimal(value) <= 1000000:
@@ -80,8 +79,9 @@ def save_currency_rates():
         with connection:
             before = configured_rates(connection)
             connection.execute("INSERT INTO app_settings(key,value) VALUES('currency_rates',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(rates),))
-            connection.execute("INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) VALUES(?,?,'currency_rates_update','app_settings','currency_rates',?)",
-                (user['id'],user['username'],json.dumps({'before':before,'after':rates})))
+            record_action('currency_rates_update', 'app_settings', 'currency_rates',
+                          {'before': before, 'after': rates}, actor=user,
+                          connection=connection)
         return jsonify(currency_rate_payload(connection))
     finally:
         connection.close()
@@ -100,8 +100,9 @@ def save_currency_rate_schedule():
         before = rate_status(connection)['refresh_hours']
         with connection:
             connection.execute("INSERT INTO app_settings(key,value) VALUES('currency_rate_refresh_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(hours),))
-            connection.execute("INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) VALUES(?,?,'currency_rate_schedule_update','app_settings','currency_rate_refresh_hours',?)",
-                               (user['id'],user['username'],json.dumps({'before':before,'after':hours})))
+            record_action('currency_rate_schedule_update', 'app_settings',
+                          'currency_rate_refresh_hours', {'before': before, 'after': hours},
+                          actor=user, connection=connection)
         wake_scheduler()
         return jsonify(currency_rate_payload(connection))
     finally:
@@ -159,6 +160,60 @@ def user_pi_defaults(connection, user_id):
     return dict(row) if row else {'department': '', 'pi_prefix': ''}
 
 
+PI_NUMBER_SETTING = 'pi_number_last_used'
+
+
+def pi_number_last_used(connection):
+    row = connection.execute('SELECT value FROM app_settings WHERE key=?', (PI_NUMBER_SETTING,)).fetchone()
+    return int(row[0]) if row and str(row[0]).isdigit() else 0
+
+
+def next_pi_reference(connection, user_id):
+    """Read a candidate without reserving or consuming it."""
+    number=pi_number_last_used(connection)+1
+    if number>2_000_000_000:
+        raise ValueError('The PI number sequence has reached its maximum value.')
+    prefix=user_pi_defaults(connection,user_id)['pi_prefix']
+    return f'{prefix}/{number}' if prefix else str(number)
+
+
+def allocate_pi_reference(connection, user_id):
+    """Confirm the next number in the transaction that stores the generated PI."""
+    reference=next_pi_reference(connection,user_id)
+    number=pi_number_last_used(connection)+1
+    connection.execute(
+        'INSERT INTO app_settings(key,value) VALUES(?,?) '
+        'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+        (PI_NUMBER_SETTING,str(number)))
+    return reference
+
+
+@bp.route('/api/pi-number-counter', methods=['GET', 'PUT'])
+@permission_required('users.manage')
+def pi_number_counter():
+    user = get_current_user()
+    connection = get_db()
+    try:
+        if request.method == 'PUT':
+            data = request.get_json(silent=True)
+            value = data.get('last_used') if isinstance(data, dict) and set(data) == {'last_used'} else None
+            if type(value) is not int or not 0 <= value <= 2_000_000_000:
+                return jsonify(error='Enter a whole PI number from 0 to 2,000,000,000.'), 400
+            with connection:
+                before = pi_number_last_used(connection)
+                connection.execute(
+                    'INSERT INTO app_settings(key,value) VALUES(?,?) '
+                    'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                    (PI_NUMBER_SETTING, str(value)),
+                )
+                record_action('pi_number_counter_update', 'app_settings', PI_NUMBER_SETTING,
+                              {'before': before, 'after': value}, actor=user,
+                              connection=connection)
+        return jsonify(last_used=pi_number_last_used(connection))
+    finally:
+        connection.close()
+
+
 @bp.route('/api/departments', methods=['GET'])
 @permission_required('settings.manage')
 def list_departments():
@@ -187,11 +242,9 @@ def add_department():
     try:
         with connection:
             cursor = connection.execute('INSERT INTO departments(name, pi_prefix) VALUES (?, ?)', (name, prefix))
-            connection.execute(
-                'INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) '
-                "VALUES(?,?,'department_create','departments',?,?)",
-                (user['id'], user['username'], str(cursor.lastrowid), json.dumps({'name': name, 'pi_prefix': prefix})),
-            )
+            record_action('department_create', 'departments', cursor.lastrowid,
+                          {'name': name, 'pi_prefix': prefix}, actor=user,
+                          connection=connection)
         return jsonify(department_configuration(connection)), 201
     except sqlite3.IntegrityError:
         return jsonify(error='This department already exists.'), 409
@@ -217,11 +270,9 @@ def update_department_prefix(department_id):
             if not previous:
                 return jsonify(error='Department not found.'), 404
             connection.execute('UPDATE departments SET pi_prefix = ? WHERE id = ?', (prefix, department_id))
-            connection.execute(
-                'INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) '
-                "VALUES(?,?,'department_prefix_update','departments',?,?)",
-                (user['id'], user['username'], str(department_id), json.dumps({'before': previous['pi_prefix'], 'after': prefix})),
-            )
+            record_action('department_prefix_update', 'departments', department_id,
+                          {'before': previous['pi_prefix'], 'after': prefix},
+                          actor=user, connection=connection)
         return jsonify(department_configuration(connection))
     finally:
         connection.close()
@@ -260,12 +311,37 @@ def settings():
             with connection:
                 previous = shared_hsn(connection)
                 connection.execute("UPDATE app_settings SET value=? WHERE key='hsn_code'", (value.strip(),))
-                connection.execute(
-                    'INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) '
-                    "VALUES(?,?,'settings_update','app_settings','hsn_code',?)",
-                    (user['id'], user['username'], json.dumps({'before': previous, 'after': value.strip()})))
+                record_action('settings_update', 'app_settings', 'hsn_code',
+                              {'before': previous, 'after': value.strip()},
+                              actor=user, connection=connection)
         return jsonify(hsn_code=shared_hsn(connection))
     except ValueError as error:
         return jsonify(error=str(error)), 400
     finally:
         connection.close()
+
+
+@bp.route('/api/pi-discount-limit', methods=['GET','PUT'])
+@authenticated_required
+def pi_discount_limit():
+    from backend.orders.policy import maximum_discount
+    from backend.enquiries.lines import number
+    user=get_current_user()
+    if not user:return jsonify(error='Not logged in'),401
+    connection=get_db()
+    try:
+        if request.method=='PUT':
+            if user['role'] not in ('admin','manager'):
+                return jsonify(error='Only admins can configure the maximum discount.'),403
+            data=request.get_json(silent=True)
+            if not isinstance(data,dict) or set(data)!={'maximum_percent'}:
+                return jsonify(error='Provide the maximum discount percentage.'),400
+            try:value=Decimal(number(data['maximum_percent'],2,Decimal('100')))/100
+            except ValueError as error:return jsonify(error=str(error)),400
+            with connection:
+                before=maximum_discount(connection)
+                connection.execute("INSERT INTO app_settings(key,value) VALUES('max_pi_discount_percent',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(value),))
+                record_action('discount_limit_update','app_settings','max_pi_discount_percent',
+                              {'before':str(before),'after':str(value)},actor=user,connection=connection)
+        return jsonify(maximum_percent=str(maximum_discount(connection)))
+    finally:connection.close()

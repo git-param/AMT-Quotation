@@ -12,7 +12,7 @@ from backend.database import get_db
 SOURCE_NAME = 'Frankfurter (central banks and official sources)'
 SOURCE_URL = 'https://frankfurter.dev/'
 API_URL = 'https://api.frankfurter.dev/v2/rates'
-QUOTES = ('INR', 'AED', 'GBP', 'EUR')
+QUOTES = ('INR', 'AED', 'GBP', 'EUR', 'SGD')
 DEFAULT_HOURS = 24
 IST = timezone(timedelta(hours=5, minutes=30))
 _refresh_lock = threading.Lock()

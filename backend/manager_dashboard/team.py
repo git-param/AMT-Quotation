@@ -4,10 +4,11 @@ from functools import wraps
 import json
 
 from flask import jsonify, request, send_file
-from backend.common.auth import get_current_user, get_permissions, manager_required
+from backend.common.auth import get_current_user, get_permissions, managed_user_ids, manager_required
 from backend.client_leads.discovery import integer
 from backend.config import FRONTEND_DIR
 from backend.database import get_db
+from backend.security.audit import record_action
 from backend.manager_dashboard.routes import bp
 from backend.orders.service import order_query
 
@@ -38,10 +39,14 @@ def valid_date(value):
 
 def context(connection):
     user = get_current_user()
-    admin = user['role'] in ('admin', 'manager')
+    admin = user['role'] == 'admin'
     query = 'SELECT id,username,role,is_active FROM users'
     parameters = []
-    if not admin:
+    if user['role'] == 'manager':
+        ids = managed_user_ids(connection, user) or {user['id']}
+        query += ' WHERE id IN (' + ','.join('?' for _ in ids) + ')'
+        parameters.extend(sorted(ids))
+    elif not admin:
         query += ' WHERE id=?'
         parameters.append(user['id'])
         if 'leads.view_team' in get_permissions(user):
@@ -207,9 +212,10 @@ def cleanup_lookups():
             if data['expected_count']!=count:
                 return jsonify(error='The matching record count changed. Review the cleanup again.'),409
             connection.execute('DELETE FROM search_logs WHERE ts<?',(cutoff,))
-            connection.execute('INSERT INTO audit_logs(actor_user_id,actor_name,action,entity_type,entity_id,details) '
-                "VALUES(?,?,'lookup_history_cleanup','search_logs','all',?)",
-                (user['id'],user['username'],json.dumps({'before':before.isoformat(),'deleted_records':count,'timezone':'Asia/Kolkata'})))
+            record_action('lookup_history_cleanup', 'search_logs', 'all',
+                          {'before': before.isoformat(), 'deleted_records': count,
+                           'timezone': 'Asia/Kolkata'}, actor=user,
+                          connection=connection)
             connection.commit()
         return jsonify(count=count,before=before.isoformat())
     except ValueError as error:return jsonify(error=str(error)),400

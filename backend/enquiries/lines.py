@@ -58,7 +58,7 @@ def validated(data, existing=None):
     )
     currency = data.get('currency', old.get('currency'))
     if currency not in CURRENCIES:
-        raise ValueError('Choose USD, INR, AED, GBP or EUR currency.')
+        raise ValueError('Choose USD, INR, AED, GBP, EUR or SGD currency.')
     values['currency'] = currency
     return values
 
@@ -72,6 +72,12 @@ def serialize(row):
         quantity, '.0f' if quantity == quantity.to_integral_value() else '.3f'
     )
     result['unit_price'] = format(price, '.2f')
+    for field in ('catalog_original_price', 'catalog_sale_price'):
+        minor_key = field + '_minor'
+        if minor_key in result:
+            minor = result.pop(minor_key)
+            result[field] = (format(Decimal(minor) / 100, '.2f')
+                             if minor is not None else None)
     result['line_total'] = format((quantity * price).quantize(
         Decimal('0.01'), rounding=ROUND_HALF_UP), '.2f')
     return result
@@ -285,7 +291,7 @@ def sku_lookup(enquiry_id):
                 Decimal('0.01'), rounding=ROUND_HALF_UP), '.2f'),
             'currency': 'USD',
         }
-        return jsonify(draft=draft, stock=product.get('qty'),
+        return jsonify(draft=draft, stock=product.get('Quantity'),
                        condition=product.get('condition'),
                        url=product.get('url'))
     finally:
@@ -415,7 +421,7 @@ def bulk_lookup():
         hsn=shared_hsn(connection)
         saved_rates = configured_rates(connection)
         factors = {'USD': Decimal('1'), 'INR': Decimal(saved_rates['INR']) if saved_rates.get('INR') else rate,
-                   **{code:Decimal(saved_rates[code]) if saved_rates.get(code) else None for code in ('AED','GBP','EUR')}}
+                   **{code:Decimal(saved_rates[code]) if saved_rates.get(code) else None for code in ('AED','GBP','EUR','SGD')}}
         for raw in skus:
             sku = raw.strip()
             row = {'sku': sku, 'description': '', 'quantity': '1', 'hsn_code':hsn,
@@ -428,10 +434,10 @@ def bulk_lookup():
                     row['error'] = 'SKU not found in the catalog. Add this SKU manually.'
                 else:
                     from backend.orders.catalog import remember_stock
-                    remember_stock(sku,product.get('qty'))
+                    remember_stock(sku,product.get('Quantity'))
                     row.update(description=product.get('title', ''),
                                found=True, lookup_status='found',
-                               stock=product.get('qty'),
+                               stock=product.get('Quantity'),
                                condition=product.get('condition', ''),
                                url=product.get('url', ''))
                     row['catalog_prices'] = {}
@@ -455,21 +461,24 @@ def bulk_lookup():
                     price = product.get('sale_price')
                     if price is None:
                         price = product.get('price')
-                    price = Decimal(str(price))
-                    if not price.is_finite() or price < 0:
-                        raise InvalidOperation
-                    if currency != 'USD':
-                        if factors[currency] is None:
-                            row['error'] = 'Rate unavailable; configure the '+currency+' rate or enter the price manually.'
-                            results.append(row)
-                            continue
-                        price *= factors[currency]
-                    price = price.quantize(
-                        Decimal('0.01'), rounding=ROUND_HALF_UP
-                    )
-                    if price > Decimal('999999999.99'):
-                        raise InvalidOperation
-                    row['unit_price'] = format(price, '.2f')
+                    # Keep found catalog details even when a provider has no
+                    # price; the user can enter the agreed PI price in the editor.
+                    if price is not None:
+                        price = Decimal(str(price))
+                        if not price.is_finite() or price < 0:
+                            raise InvalidOperation
+                        if currency != 'USD':
+                            if factors[currency] is None:
+                                row['error'] = 'Rate unavailable; configure the '+currency+' rate or enter the price manually.'
+                                results.append(row)
+                                continue
+                            price *= factors[currency]
+                        price = price.quantize(
+                            Decimal('0.01'), rounding=ROUND_HALF_UP
+                        )
+                        if price > Decimal('999999999.99'):
+                            raise InvalidOperation
+                        row['unit_price'] = format(price, '.2f')
             except Exception:
                 row['error'] = 'Lookup unavailable; enter details manually.'
             results.append(row)

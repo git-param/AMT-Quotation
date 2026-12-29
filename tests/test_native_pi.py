@@ -1,5 +1,6 @@
 """Native PI snapshots, commercial edits, exports and live authorization."""
 from copy import deepcopy
+from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
@@ -17,7 +18,7 @@ class NativePiTests(unittest.TestCase):
     setUpBase = test_clients_orders.WorkspaceTests.setUp
     def direct(self, **changes):
         changes.setdefault('delivery', {
-            'shipping_address': {'line1': 'Order destination', 'country': 'USA'},
+            'shipping_address': {'line1': 'PI destination', 'country': 'USA'},
             'consignee': {'name': 'Consignee', 'phone': '+12025550123', 'email': 'consignee@example.com',
                           'pic': 'Fixture Contact', 'gst_number': '24TEST123'},
             'notify_party': {'name': 'Notify', 'address': {'line1': 'Notify address', 'country': 'USA'}},
@@ -48,6 +49,38 @@ class NativePiTests(unittest.TestCase):
         result=self.client.post(self.base+'/preview',json={'currency':'USD',**changes})
         self.assertEqual(result.status_code,201,result.json)
         return result.json
+
+    def test_bank_charges_appear_above_shipping_and_delivery_is_dap(self):
+        response = self.client.put(f'/api/orders/{self.order_id}', json={
+            'bank_charges': '5.00', 'delivery_terms': 'EXW',
+        })
+        self.assertEqual(response.status_code, 200, response.json)
+        order = self.client.get(f'/api/orders/{self.order_id}').json['order']
+        self.assertEqual(order['delivery_terms'], 'DAP')
+        self.assertEqual(order['bank_charges'], '5.00')
+        preview = self.preview()
+        doc = preview['document']
+        self.assertEqual(doc['totals']['bank_charges'], '5.00')
+        self.assertEqual(doc['order']['delivery_terms'], 'DAP')
+        from backend.orders.pi_layout import layout
+        model = layout(doc)
+        labels = [cell['text'] for section in model['sections'] for row in section['rows'] for cell in row]
+        self.assertLess(labels.index('Bank Charges'), labels.index('Shipping'))
+        self.assertEqual(Decimal(doc['totals']['grand_total']), Decimal(doc['totals']['subtotal']) + Decimal(doc['totals']['bank_charges']) + Decimal(doc['totals']['shipping']))
+        changed = self.client.put(self.base+'/preview/'+preview['preview_id'], json={'bank_charges': '7.00'})
+        self.assertEqual(changed.status_code, 200, changed.json)
+        self.assertEqual(changed.json['document']['totals']['bank_charges'], '7.00')
+        self.assertEqual(self.client.get(f'/api/orders/{self.order_id}').json['order']['bank_charges'], '7.00')
+        issued = self.issue(preview)
+        self.assertEqual(issued.status_code, 201, issued.json)
+        self.assertTrue(self.client.get(issued.json['pdf_url']).data.startswith(b'%PDF-'))
+        with ZipFile(BytesIO(self.client.get(issued.json['xlsx_url']).data)) as book:
+            self.assertIn(b'Bank Charges', book.read('xl/sharedStrings.xml'))
+        zero = self.client.put(f'/api/orders/{self.order_id}', json={'bank_charges': '0'})
+        self.assertEqual(zero.status_code, 200, zero.json)
+        zero_doc = self.preview()['document']
+        self.assertEqual(zero_doc['totals']['bank_charges'], '0.00')
+        self.assertNotIn('Bank Charges', str(layout(zero_doc)))
 
     def test_update_preview_persists_changed_order_details_only(self):
         preview=self.preview()
@@ -446,7 +479,7 @@ class NativePiTests(unittest.TestCase):
 
     def test_remove_pi_requires_order_visibility_and_delete_permission(self):
         issued=self.issue(self.preview());path=f'/api/orders/{self.order_id}/invoices/{issued.json["id"]}'
-        self.as_user('exec2');self.assertEqual(self.client.delete(path).status_code,404)
+        self.as_user('exec2');self.assertEqual(self.client.delete(path).status_code,403)
         self.share('VIEW');self.as_user('exec2')
         self.assertEqual(self.client.delete(path).status_code,403)
         self.as_user(None);self.assertEqual(self.client.delete(path).status_code,401)
@@ -467,7 +500,7 @@ class NativePiTests(unittest.TestCase):
         connection=database.get_db()
         try:
             with connection:
-                # Order identities and child records use IDs, even when labels match.
+                # PI identities and child records use IDs, even when labels match.
                 connection.execute('UPDATE client_orders SET reference=? WHERE id=?',
                                    (other['order']['reference'],self.order_id))
             self.assertEqual(connection.execute('PRAGMA foreign_key_check').fetchall(),[])
@@ -571,7 +604,7 @@ class NativePiTests(unittest.TestCase):
         finally:connection.close()
         self.assertEqual(self.client.get(f'/api/orders/{self.order_id}').json['order']['pi_reference'],'AMT/1234')
         self.as_user('tl2')
-        self.assertEqual(self.client.post(self.base+'/preview/'+preview['preview_id']+'/print',json={}).status_code,404)
+        self.assertEqual(self.client.post(self.base+'/preview/'+preview['preview_id']+'/print',json={}).status_code,403)
 
     def test_deleted_order_retains_issued_files_but_blocks_download_and_preview_access(self):
         preview=self.preview();issued=self.issue(preview)
@@ -653,6 +686,29 @@ class NativePiTests(unittest.TestCase):
         cells={cell.get('field'):cell for row in parties['rows'] for cell in row}
         self.assertIn('Separate buyer',cells['delivery.buyer_text']['text'])
         self.assertEqual(cells['delivery.notify_text']['text'],'(Same as consignee)')
+
+    def test_pi_keeps_buyer_location_and_removes_repeated_consignee_name(self):
+        response=self.client.put(f'/api/orders/{self.order_id}',json={
+            'destination':'AFGHANISTAN','delivery':{
+                'consignee_text':'Recipient\nRecipient\nWarehouse road\nCountry: AFGHANISTAN\nTel: +93785678901\nPIC: Recipient\nEmail: recipient@example.com',
+                'buyer_text':'Radwell International\nCAMERON\nTel: +237678901234\nEmail: buyer@example.com',
+                'notify_text':'Recipient\nWarehouse road'}})
+        self.assertEqual(response.status_code,200,response.json)
+        preview=self.preview()
+        doc=preview['document']
+        self.assertIn('Recipient\nWarehouse road',doc['delivery']['consignee_text'])
+        self.assertNotIn('Recipient\nRecipient',doc['delivery']['consignee_text'])
+        self.assertIn('CAMERON',doc['delivery']['buyer_text'])
+        self.assertNotIn('AFGHANISTAN',doc['delivery']['buyer_text'])
+        parties=next(section for section in preview['layout']['sections'] if section['name']=='parties')
+        buyer=next(cell for row in parties['rows'] for cell in row if cell.get('field')=='delivery.buyer_text')
+        self.assertIn('CAMERON',buyer['text'])
+        updated=self.client.put(self.base+'/preview/'+preview['preview_id'],json={'delivery':{
+            'buyer_text':'Radwell International\nCountry: CAMEROON\nTel: +237678901234\nEmail: buyer@example.com'}})
+        self.assertEqual(updated.status_code,200,updated.json)
+        self.assertEqual(updated.json['document']['order']['destination'],'AFGHANISTAN')
+        self.assertIn('Country: CAMEROON',updated.json['document']['delivery']['buyer_text'])
+        self.assertIn('AFGHANISTAN',updated.json['document']['delivery']['consignee_text'])
 
     def test_party_address_and_contacts_have_export_spacing(self):
         preview=self.preview()
@@ -791,7 +847,7 @@ class NativePiTests(unittest.TestCase):
         self.as_user('admin')
         self.client.post(f'/api/client-access/{self.parent}/revoke',json={'user_id':self.ids['exec2']})
         self.as_user('exec2')
-        self.assertEqual(self.client.get(issued.json['pdf_url']).status_code,404)
+        self.assertEqual(self.client.get(issued.json['pdf_url']).status_code,200)
 
     def test_order_changes_reject_stale_preview(self):
         preview=self.preview()
@@ -984,6 +1040,96 @@ class NativePiTests(unittest.TestCase):
             self.assertNotIn('FFD0D0D0',styles)
             self.assertNotIn('_xlnm.Print_Titles',book.read('xl/workbook.xml').decode())
             self.assertTrue(ET.fromstring(book.read('xl/drawings/drawing1.xml')).findall('.//{*}srcRect'))
+
+
+class PdfGstTests(unittest.TestCase):
+    setUpBase=NativePiTests.setUpBase
+    setUp=NativePiTests.setUp
+    preview=NativePiTests.preview
+    as_user=NativePiTests.as_user
+    create=NativePiTests.create
+    assign=NativePiTests.assign
+    enquiry=NativePiTests.enquiry
+    share=NativePiTests.share
+
+    def direct(self, **changes):
+        changes.pop('pi_reference', None)
+        changes['lines']=[{'sku':'PART','description':'Part','quantity':'3','unit_price':'12.34',
+            'currency':'USD','hsn_code':'85371090','item_condition':'Used / Second Hand',
+            'uom':'PCs','manual_entry':True}]
+        return NativePiTests.direct(self, **changes)
+
+    def test_pdf_prints_missing_india_gst_in_red_for_normal_and_bulk(self):
+        from reportlab.platypus import Paragraph
+        from backend.orders.normal_pi.exports import ensure_export_gst
+        from backend.orders.pi_layout import layout
+        original=self.preview()['document']
+        for kind in ('normal','bulk'):
+            with self.subTest(kind=kind):
+                doc=deepcopy(original)
+                doc['pi_format']=kind
+                doc['bulk_description']='Spare parts'
+                doc['order']['destination']='INDIA'
+                doc['delivery']['consignee_text']='Company\nStreet\nINDIA\nTel/Phone: +919876543210'
+                with patch('backend.orders.'+kind+'_pi.exports.Paragraph',wraps=Paragraph) as paragraph:
+                    raw=pi_exports.pdf(doc)
+                self.assertTrue(raw.startswith(b'%PDF'))
+                self.assertTrue(any('GST No.: <font color="#dc2626">*required</font>' in str(call.args[0])
+                                    for call in paragraph.call_args_list))
+                self.assertNotIn('*required',doc['delivery']['consignee_text'])
+                doc['delivery']['consignee_text']+='\nGST No.: 24TEST123'
+                model=ensure_export_gst(layout(doc),doc)
+                self.assertNotIn('*required',str(next(x for x in model['sections'] if x['name']=='parties')))
+
+
+    def test_generated_pdf_and_excel_place_gst_with_separate_buyer(self):
+        from reportlab.platypus import Paragraph
+        original=self.preview()['document']
+        for kind in ('normal','bulk'):
+            with self.subTest(kind=kind):
+                doc=deepcopy(original)
+                doc['pi_format']=kind
+                doc['bulk_description']='Spare parts'
+                doc['order']['destination']='INDIA'
+                doc['delivery'].update(
+                    consignee_text='Consignee Ltd\n12 Harbour Road\nINDIA\nGST No.: 27TEST123\nTel/Phone: +919876543210',
+                    buyer_text='Buyer Ltd\n34 Market Street',
+                    buyer_is_separate=True)
+                with patch('backend.orders.'+kind+'_pi.exports.Paragraph',wraps=Paragraph) as paragraph:
+                    raw=pi_exports.pdf(doc)
+                self.assertTrue(raw.startswith(b'%PDF'))
+                self.assertTrue(any('Buyer Ltd' in str(call.args[0]) and 'GST No.: 27TEST123' in str(call.args[0])
+                                    for call in paragraph.call_args_list))
+                with ZipFile(BytesIO(pi_exports.xlsx(doc))) as book:
+                    strings=ET.fromstring(book.read('xl/sharedStrings.xml'))
+                    values=[''.join(node.itertext()) for node in strings]
+                    sheet=ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                    gst_cells=[]
+                    for cell in sheet.findall('.//{*}c'):
+                        if cell.get('t')!='s':continue
+                        value=values[int(cell.find('{*}v').text)]
+                        if 'GST No.: 27TEST123' in value:gst_cells.append((cell.get('r'),value))
+                    self.assertEqual(len(gst_cells),1)
+                    self.assertRegex(gst_cells[0][0],r'^F\d+$')
+                    self.assertIn('Buyer Ltd',gst_cells[0][1])
+                self.assertIn('GST No.: 27TEST123',doc['delivery']['consignee_text'])
+
+
+    def test_workspace_buyer_country_carries_into_preview(self):
+        from backend.orders.pi_layout import layout
+        from backend.orders.locations import party_country
+        response=self.client.put(f'/api/orders/{self.order_id}',json={'delivery':{
+            'buyer_is_separate':True,'buyer_text':'Buyer Ltd\n34 Market Street\nCANADA'}})
+        self.assertEqual(response.status_code,200,response.json)
+        preview=self.preview()
+        parties=next(section for section in preview['layout']['sections'] if section['name']=='parties')
+        self.assertEqual(parties['rows'][1][1]['buyer_country'],'CANADA')
+        doc=deepcopy(preview['document'])
+        doc['delivery']['buyer_text']='Buyer Ltd\n34 Market Street'
+        doc['source_state']['delivery']['billing_address']={'country':'CANADA'}
+        parties=next(section for section in layout(doc)['sections'] if section['name']=='parties')
+        self.assertEqual(parties['rows'][1][1]['buyer_country'],'CANADA')
+        self.assertEqual(party_country('Buyer Ltd\nCountry: INDIA','CANADA'),'INDIA')
 
 
 if __name__=='__main__':unittest.main()

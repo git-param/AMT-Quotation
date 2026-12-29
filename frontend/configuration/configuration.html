@@ -9,70 +9,125 @@
 <script src="/static/common/sidebar.js" defer></script>
 </head>
 <body>
-<header class="hdr"><div><div class="hdr-logo">Configuration</div><div class="hdr-sub">Shared settings for your team</div></div><nav><a class="back-link" href="/">Quotation Tool</a><a class="back-link" href="/logout">Sign Out</a></nav></header>
+<header class="hdr"><div><div class="hdr-logo">Configuration</div><div class="hdr-sub">Shared settings for your team</div></div><nav aria-label="Main"><a class="back-link" href="/">Quotation Tool</a><a class="back-link" href="/logout">Sign Out</a></nav></header>
 <main class="wrap configuration-wrap">
-<div class="page-head"><div><p class="settings-eyebrow">Administration</p><h1>Workspace settings</h1><p>Manage shared defaults and keep your team organised.</p></div></div>
-<p id="message" role="status" aria-live="polite"></p>
+<div class="page-head"><div><h1>Workspace settings</h1><p>Manage shared defaults and keep your team organised.</p></div></div>
+
+<div class="cfg-layout">
+<nav class="cfg-nav" aria-label="Settings sections">
+  <p class="cfg-nav-title">Current settings</p>
+  <ul>
+    <li><a href="#hsnSection" data-cfg-target="hsnSection"><span class="cfg-nav-name">HSN code</span><span class="cfg-nav-value" data-cfg-value="hsn"></span></a></li>
+    <li><a href="#discountLimitSection" data-cfg-target="discountLimitSection"><span class="cfg-nav-name">PI discount</span><span class="cfg-nav-value" data-cfg-value="discount"></span></a></li>
+    <li><a href="#skuLookupLimitSection" data-cfg-target="skuLookupLimitSection"><span class="cfg-nav-name">SKU lookup limit</span><span class="cfg-nav-value" data-cfg-value="sku"></span></a></li>
+    <li><a href="#piNumberCounterSection" data-cfg-target="piNumberCounterSection"><span class="cfg-nav-name">PI numbering</span><span class="cfg-nav-value" data-cfg-value="counter"></span></a></li>
+    <li><a href="#departmentsSection" data-cfg-target="departmentsSection"><span class="cfg-nav-name">Departments</span><span class="cfg-nav-value" data-cfg-value="departments"></span></a></li>
+    <li><a href="#currencyRatesSection" data-cfg-target="currencyRatesSection"><span class="cfg-nav-name">Currency rates</span><span class="cfg-nav-value" data-cfg-value="rates"></span></a></li>
+  </ul>
+</nav>
+
 <div class="settings-panels">
-<section class="panel settings-card" aria-labelledby="hsnTitle">
-  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true">#</span><div><h2 id="hsnTitle">HSN code</h2><p>A shared classification code for all SKU items.</p></div></div>
-  <form id="settingsForm">
-    <div class="settings-input-row"><div class="form-field"><label for="hsnCode">Shared HSN code</label><input id="hsnCode" name="hsn_code" inputmode="numeric" pattern="[0-9]{4}|[0-9]{6}|[0-9]{8}" maxlength="8" required aria-describedby="hsnHint"></div><button id="save" class="btn-sm btn-add" disabled>Save changes</button></div>
-    <p id="hsnHint" class="field-hint">Enter 4, 6 or 8 digits.</p>
+
+<div class="cfg-group-title"><h2>Quotation &amp; invoice defaults</h2><span>Applied across the whole team</span></div>
+<div class="cfg-tiles">
+
+<section class="panel settings-card cfg-tile" id="hsnSection" aria-labelledby="hsnTitle">
+  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg></span><div><h2 id="hsnTitle">HSN code</h2><p>A shared classification code for all SKU items.</p></div></div>
+  <form id="settingsForm" class="cfg-tile-form">
+    <div class="form-field"><label for="hsnCode">Shared HSN code</label><input id="hsnCode" name="hsn_code" inputmode="numeric" pattern="[0-9]{4}|[0-9]{6}|[0-9]{8}" maxlength="8" required aria-describedby="hsnHint"><p id="hsnHint" class="field-hint">Enter 4, 6 or 8 digits.</p></div>
+    <div class="cfg-readout" data-cfg-readout="hsn"></div>
+    <div class="cfg-actions" data-cfg-actions="hsn"><button id="save" class="btn-sm btn-add" disabled>Save changes</button></div>
   </form>
+  <p id="message" role="status" aria-live="polite"></p>
   <div class="settings-note"><span aria-hidden="true">i</span><p>Applies to order items and new PI previews. Existing previews and issued invoices keep their saved code.</p></div>
 </section>
-<section class="panel settings-card" id="skuLookupLimitSection" aria-labelledby="skuLookupLimitTitle" hidden>
-  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true">#</span><div><h2 id="skuLookupLimitTitle">SKU lookup limit</h2><p>Maximum SKUs in one quotation, enquiry, or stock check request.</p></div></div>
-  <form id="skuLookupLimitForm">
-    <div class="settings-input-row"><div class="form-field"><label for="skuLookupLimit">Maximum SKUs per request</label><input id="skuLookupLimit" type="number" min="1" max="500" step="1" required></div><button id="saveSkuLookupLimit" class="btn-sm btn-add" type="submit">Save limit</button></div>
-    <p class="field-hint">Choose 1 to 500. Requests above the limit are rejected before any SKU lookup.</p>
+
+<section class="panel settings-card cfg-tile" id="discountLimitSection" hidden aria-labelledby="discountTitle">
+  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></svg></span><div><h2 id="discountTitle">Maximum PI discount</h2><p>Applies to percentage discounts, fixed amounts and invoice price reductions for all users. Until configured, the limit is 0%.</p></div></div>
+  <form id="discountLimitForm" class="cfg-tile-form"><div class="form-field"><label for="discountLimit">Maximum discount</label><div class="cfg-affix"><input id="discountLimit" type="number" min="0" max="100" step="0.01" required><span aria-hidden="true">%</span></div></div><div class="cfg-readout" data-cfg-readout="discount"></div>
+    <div class="cfg-actions" data-cfg-actions="discount"><button type="submit" class="btn-sm btn-add">Save discount limit</button></div></form>
+  <p id="discountLimitMessage" role="status" aria-live="polite"></p>
+</section>
+
+<section class="panel settings-card cfg-tile" id="skuLookupLimitSection" aria-labelledby="skuLookupLimitTitle" hidden>
+  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><div><h2 id="skuLookupLimitTitle">SKU lookup limit</h2><p>Maximum SKUs in one quotation, enquiry, or stock check request.</p></div></div>
+  <form id="skuLookupLimitForm" class="cfg-tile-form">
+    <div class="form-field"><label for="skuLookupLimit">Maximum SKUs per request</label><div class="cfg-affix"><input id="skuLookupLimit" type="number" min="1" max="500" step="1" required aria-describedby="skuLimitHint"><span aria-hidden="true">SKUs</span></div><p id="skuLimitHint" class="field-hint">Choose 1 to 500. Requests above the limit are rejected before any SKU lookup.</p></div>
+    <div class="cfg-readout" data-cfg-readout="sku"></div>
+    <div class="cfg-actions" data-cfg-actions="sku"><button id="saveSkuLookupLimit" class="btn-sm btn-add" type="submit">Save limit</button></div>
   </form>
   <p id="skuLookupLimitMessage" role="status" aria-live="polite"></p>
 </section>
-<section class="panel settings-card" aria-labelledby="departmentsTitle">
-  <div class="settings-card-heading"><span class="settings-icon settings-icon-team" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M15 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></svg></span><div><h2 id="departmentsTitle">Departments</h2><p>Organise your team with consistent department names.</p></div></div>
-  <form id="departmentForm" hidden>
-    <div class="settings-input-row">
-      <div class="form-field"><label for="departmentName">Department name</label><input id="departmentName" maxlength="100" placeholder="e.g. Sales" required></div>
-      <div class="form-field"><label for="departmentPrefix">PI prefix (optional)</label><input id="departmentPrefix" maxlength="20" placeholder="e.g. AMT"></div>
-      <button id="addDepartment" class="btn-sm btn-add" type="submit">Add department</button>
-    </div>
+
+<section class="panel settings-card cfg-tile" id="piNumberCounterSection" hidden aria-labelledby="piNumberCounterTitle">
+  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></svg></span><div><h2 id="piNumberCounterTitle">PI number sequence</h2><p>Set the last number used. Each successfully generated PI confirms the next number with its generator’s department prefix.</p></div></div>
+  <form id="piNumberCounterForm" class="cfg-tile-form">
+    <div class="form-field"><label for="piNumberLastUsed">Last PI number used</label><input id="piNumberLastUsed" type="number" min="0" max="2000000000" step="1" required aria-describedby="piNumberCounterHint"><p id="piNumberCounterHint" class="field-hint">For example, enter 100 and the next PI will use 101. The sequence is shared across departments.</p></div>
+    <div class="cfg-readout" data-cfg-readout="counter"></div>
+    <div class="cfg-actions" data-cfg-actions="counter"><button id="savePiNumberCounter" class="btn-sm btn-add" type="submit">Save PI number</button></div>
   </form>
+  <p id="piNumberCounterMessage" role="status" aria-live="polite"></p>
+</section>
+
+</div>
+
+<section class="panel settings-card" id="departmentsSection" aria-labelledby="departmentsTitle">
+  <div class="settings-card-heading"><span class="settings-icon settings-icon-team" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M15 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></svg></span><div><h2 id="departmentsTitle">Departments</h2><p>Organise your team with consistent department names.</p></div></div>
   <p id="departmentMessage" role="status" aria-live="polite"></p>
   <div class="department-list-heading">Available departments<span>Used in user profiles</span></div>
   <ul id="departmentsList" aria-label="Configured departments"></ul>
-  <form id="departmentPrefixForm" class="department-prefix-form" hidden>
-    <h3>Department PI prefixes</h3>
-    <p>Choose a department and set its invoice prefix. For example, AMT prefills AMT/. Users enter the number and can edit the full reference.</p>
-    <div class="settings-input-row">
+  <div class="cfg-subgrid">
+    <form id="departmentForm" class="cfg-subcard" hidden>
+      <h3>Add a department</h3>
+      <div class="form-field"><label for="departmentName">Department name</label><input id="departmentName" maxlength="100" placeholder="e.g. Sales" required></div>
+      <div class="form-field"><label for="departmentPrefix">PI prefix (optional)</label><input id="departmentPrefix" maxlength="20" placeholder="e.g. AMT"></div>
+      <div class="cfg-readout" data-cfg-readout="newDepartment"></div>
+      <button id="addDepartment" class="btn-sm btn-add" type="submit">Add department</button>
+    </form>
+    <form id="departmentPrefixForm" class="cfg-subcard department-prefix-form" hidden>
+      <h3>Department PI prefixes</h3>
+      <p>Choose a department and set its invoice prefix. For example, PIs generated by a user in the AMT department use AMT/ followed by the next number in the shared sequence.</p>
       <div class="form-field"><label for="prefixDepartment">Department</label><select id="prefixDepartment" required></select></div>
       <div class="form-field"><label for="piPrefix">PI prefix</label><input id="piPrefix" maxlength="20" placeholder="e.g. AMT or PUC" aria-describedby="prefixHint"></div>
-      <button id="saveDepartmentPrefix" class="btn-sm btn-add" type="submit">Save prefix</button>
-    </div>
-    <p id="prefixHint" class="field-hint">Leave blank to remove the default. Saved orders and issued invoices keep their existing numbers.</p>
-    <p id="prefixMessage" role="status" aria-live="polite"></p>
-  </form>
+      <div class="cfg-readout" data-cfg-readout="prefix"></div>
+      <p id="prefixHint" class="field-hint">Leave blank to remove the default. Saved orders and issued invoices keep their existing numbers.</p>
+      <div class="cfg-actions" data-cfg-actions="prefix"><button id="saveDepartmentPrefix" class="btn-sm btn-add" type="submit">Save prefix</button></div>
+      <p id="prefixMessage" role="status" aria-live="polite"></p>
+    </form>
+  </div>
 </section>
-<section class="panel settings-card" id="currencyRatesSection" hidden>
-  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true">&#8596;</span><div><h2>Currency conversion rates</h2><p>Reference rates per 1 USD for new quotations and PI conversions.</p></div></div>
+
+<section class="panel settings-card" id="currencyRatesSection" hidden aria-labelledby="currencyTitle">
+  <div class="settings-card-heading"><span class="settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h12l-3-3M17 17H5l3 3"/></svg></span><div><h2 id="currencyTitle">Currency conversion rates</h2><p>Reference rates per 1 USD for new quotations and PI conversions.</p></div></div>
   <div class="currency-source-bar"><div><span class="currency-eyebrow">Rate source</span><a id="currencyRateSource" href="https://frankfurter.dev/" target="_blank" rel="noopener noreferrer">Frankfurter (central banks and official sources)</a></div><span id="currencyRateHealth" class="currency-rate-health" role="status">Loading rates</span></div>
-  <div class="currency-rates-grid" aria-label="Current USD exchange rates">
-    <article class="currency-rate-card"><div class="currency-rate-title"><strong>INR</strong><span>Indian rupee</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateINR">--</strong><small id="rateDateINR">Waiting for rate</small></article>
-    <article class="currency-rate-card"><div class="currency-rate-title"><strong>AED</strong><span>UAE dirham</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateAED">--</strong><small id="rateDateAED">Waiting for rate</small></article>
-    <article class="currency-rate-card"><div class="currency-rate-title"><strong>GBP</strong><span>British pound</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateGBP">--</strong><small id="rateDateGBP">Waiting for rate</small></article>
-    <article class="currency-rate-card"><div class="currency-rate-title"><strong>EUR</strong><span>Euro</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateEUR">--</strong><small id="rateDateEUR">Waiting for rate</small></article>
+  <div class="cfg-board">
+  <div class="cfg-converter" data-cfg-converter hidden><label for="cfgConvertAmount">Convert</label><div class="cfg-affix"><input id="cfgConvertAmount" type="number" min="0" step="any" value="1000" inputmode="decimal"><span aria-hidden="true">USD</span></div><p>See any US dollar amount at these rates. Nothing is saved.</p></div>
+  <div class="currency-rates-grid" role="group" aria-label="Current USD exchange rates">
+    <article class="currency-rate-card"><span class="cfg-cur-sym" aria-hidden="true">₹</span><div class="currency-rate-title"><strong>INR</strong><span>Indian rupee</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateINR">--</strong><span class="cfg-converted" data-cfg-converted="INR"></span><small id="rateDateINR">Waiting for rate</small></article>
+    <article class="currency-rate-card"><span class="cfg-cur-sym" aria-hidden="true">د.إ</span><div class="currency-rate-title"><strong>AED</strong><span>UAE dirham</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateAED">--</strong><span class="cfg-converted" data-cfg-converted="AED"></span><small id="rateDateAED">Waiting for rate</small></article>
+    <article class="currency-rate-card"><span class="cfg-cur-sym" aria-hidden="true">£</span><div class="currency-rate-title"><strong>GBP</strong><span>British pound</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateGBP">--</strong><span class="cfg-converted" data-cfg-converted="GBP"></span><small id="rateDateGBP">Waiting for rate</small></article>
+    <article class="currency-rate-card"><span class="cfg-cur-sym" aria-hidden="true">€</span><div class="currency-rate-title"><strong>EUR</strong><span>Euro</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateEUR">--</strong><span class="cfg-converted" data-cfg-converted="EUR"></span><small id="rateDateEUR">Waiting for rate</small></article>
+    <article class="currency-rate-card"><span class="cfg-cur-sym" aria-hidden="true">S$</span><div class="currency-rate-title"><strong>SGD</strong><span>Singapore dollar</span></div><span class="currency-rate-base">1 USD =</span><strong class="currency-rate-value" id="rateSGD">--</strong><span class="cfg-converted" data-cfg-converted="SGD"></span><small id="rateDateSGD">Waiting for rate</small></article>
+  </div>
   </div>
   <div class="currency-rate-meta"><p id="currencyRateUpdated">Waiting for the first live refresh.</p><p>Rates are published on working days. Existing PIs keep their saved amounts.</p></div>
   <form id="currencyRatesForm" class="currency-refresh-form">
     <div class="currency-refresh-controls">
-      <div class="form-field"><label for="rateRefreshHours">Automatic refresh (hours)</label><input id="rateRefreshHours" type="number" min="1" max="168" step="1" required aria-describedby="rateRefreshHint"></div>
-      <div class="currency-refresh-actions"><button id="saveCurrencyRates" class="btn-sm btn-add" type="submit">Save interval</button><button id="refreshCurrencyRates" class="btn-sm" type="button">Refresh now</button></div>
+      <div class="form-field"><label for="rateRefreshHours">Automatic refresh</label><div class="cfg-affix"><input id="rateRefreshHours" type="number" min="1" max="168" step="1" required aria-describedby="rateRefreshHint"><span aria-hidden="true">hours</span></div></div>
+      <div class="cfg-presets" data-cfg-presets="interval"></div><div class="currency-refresh-actions" data-cfg-actions="interval"><button id="saveCurrencyRates" class="btn-sm btn-add" type="submit">Save interval</button><button id="refreshCurrencyRates" class="btn-sm" type="button">Refresh now</button></div>
     </div>
     <p id="rateRefreshHint" class="field-hint">Choose 1 to 168 hours. Refresh now fetches the latest published rate.</p>
   </form>
-  <p class="field-hint">If Frankfurter is unavailable, the last fetched rates stay visible. Each refresh uses the latest available rate from the provider.</p>
+  <p class="field-hint currency-rates-foot">If Frankfurter is unavailable, the last fetched rates stay visible. Each refresh uses the latest available rate from the provider.</p>
   <p id="currencyRatesMessage" role="status" aria-live="polite"></p>
-</section></div></main>
+</section>
+
+<div class="cfg-savebar" id="cfgSaveBar" role="region" aria-label="Unsaved changes" hidden><p role="status"></p><button type="button" class="btn-sm" data-cfg-discard>Discard</button><button type="button" class="btn-sm btn-add" data-cfg-save-all>Save all</button></div>
+
+</div>
+</div>
+</main>
+<!-- Interface helpers go first so they can see the saved values configuration.js fills in. -->
+<script src="/static/configuration/configuration-ui.js"></script>
 <script src="/static/configuration/configuration.js"></script>
 </body></html>

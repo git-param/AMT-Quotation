@@ -1,7 +1,14 @@
 """CRM field validation and privacy-preserving duplicate detection."""
 
 import json
+from difflib import SequenceMatcher
+from pathlib import Path
 import re
+
+_COMMON = Path(__file__).resolve().parents[2] / 'frontend' / 'common'
+CALLING_CODES = json.loads((_COMMON / 'calling-codes.json').read_text(encoding='utf-8'))
+COUNTRIES = (set(json.loads((_COMMON / 'countries.json').read_text(encoding='utf-8')))
+             | set(CALLING_CODES))
 
 SCALARS = {'name': 150, 'company': 150, 'email': 254, 'phone': 40,
            'notes': 2000, 'business_details': 2000, 'status': 20,
@@ -39,6 +46,37 @@ def phone(value):
     return value
 
 
+def country_for_calling_code(code):
+    """Choose a country for a calling code; shared codes remain user-editable."""
+    preferred = {'+1': 'UNITED STATES', '+7': 'RUSSIA', '+44': 'UNITED KINGDOM'}
+    if code in preferred:
+        return preferred[code]
+    return next((country for country, calling_code in CALLING_CODES.items()
+                 if calling_code == code), '')
+
+
+def client_phone(data, existing):
+    """Validate split optional phone fields and keep the legacy combined value."""
+    code = text(data.get('phone_country_code', existing.get('phone_country_code', '')),
+                5, 'phone country code')
+    number = text(data.get('phone_number', existing.get('phone_number', '')),
+                  40, 'phone number')
+    code = re.sub(r'\s+', '', code)
+    # Preserve national formatting while removing extra whitespace.
+    number = re.sub(r'\s+', ' ', number).strip()
+    if code and not re.fullmatch(r'\+[1-9][0-9]{0,2}', code):
+        raise ValueError('Enter a valid country calling code such as +91.')
+    if code and code not in CALLING_CODES.values():
+        raise ValueError('Choose a recognized country calling code.')
+    if number and not re.fullmatch(r'[0-9() -]+', number):
+        raise ValueError('Use only digits, spaces, hyphens and parentheses in the phone number.')
+    digits = re.sub(r'\D', '', number)
+    if digits and not 7 <= len(digits) <= 15:
+        raise ValueError('Enter a phone number with 7 to 15 digits, without the country calling code.')
+    combined = (code + ' ' + number if code and number else code or number)
+    return code, number, combined
+
+
 def collection(value, label):
     """Bound repeated CRM fields to keep input and storage predictable."""
     if not isinstance(value, list) or len(value) > 20:
@@ -61,7 +99,8 @@ def validated_details(data, existing=None):
     """Preserve omitted fields and forbid ownership/lifecycle overrides."""
     if (not isinstance(data, dict)
             or set(data) - (set(SCALARS) | set(JSON_FIELDS)
-                            | {'enquiry_source_id'})):
+                            | {'enquiry_source_id', 'phone_country_code',
+                               'phone_number', 'country'})):
         raise ValueError('Invalid fields; ownership is server assigned.')
     existing = existing or {}
     result = {}
@@ -74,7 +113,38 @@ def validated_details(data, existing=None):
     if result['status'] not in ('lead', 'prospect', 'customer'):
         raise ValueError('Choose lead, prospect, or customer status.')
     result['email'] = email(result['email'])
-    result['phone'] = phone(result['phone'])
+    if 'phone_country_code' in data or 'phone_number' in data:
+        code, number, combined = client_phone(data, existing)
+        result['phone_country_code'] = code
+        result['phone_number'] = number
+        result['phone'] = combined
+    else:
+        formatted_phone = result['phone']
+        normalized_phone = phone(formatted_phone)
+        code = next((candidate for candidate in sorted(set(CALLING_CODES.values()),
+                                                       key=len, reverse=True)
+                     if normalized_phone.startswith(candidate)), '')
+        number = formatted_phone[len(code):] if code and formatted_phone.startswith(code) else formatted_phone
+        number = re.sub(r'\s+', ' ', number).strip()
+        if number and not 7 <= len(re.sub(r'\D', '', number)) <= 15:
+            code, number = existing.get('phone_country_code', ''), existing.get('phone_number', '')
+        result['phone_country_code'] = code
+        result['phone_number'] = number
+    country = text(data.get('country', existing.get('country', '')), 200,
+                   'country').upper()
+    if country and country not in COUNTRIES:
+        raise ValueError('Choose a valid country.')
+    country = country or country_for_calling_code(result['phone_country_code'])
+    code = result['phone_country_code']
+    number = result['phone_number']
+    if country and not code:
+        code = CALLING_CODES.get(country, '')
+    if (country in CALLING_CODES and code
+            and CALLING_CODES[country] != code):
+        raise ValueError('Client country and calling code must match.')
+    result['phone_country_code'] = code
+    result['phone'] = code + ' ' + number if code and number else code or number
+    result['country'] = country
     for field, validator in (('emails', email), ('phones', phone)):
         values = collection(data.get(field, existing.get(field, [])), field)
         normalized = [validator(item) for item in values]
@@ -138,6 +208,9 @@ def record_addresses(connection, client_id, values, actor):
 def decode(row):
     """Expose structured fields without rewriting legacy contact values."""
     result = dict(row)
+    if result.get('phone_number'):
+        code = result.get('phone_country_code', '')
+        result['phone'] = (code + ' ' if code else '') + result['phone_number']
     for field in JSON_FIELDS:
         result[field] = json.loads(result.pop(field + '_json'))
     return result
@@ -156,8 +229,26 @@ def identities(client):
     return key, emails - {''}, phones - {''}
 
 
+def normalized_client_name(value):
+    """Compare names across punctuation, web domains and common legal suffixes."""
+    value = value.casefold().strip()
+    value = re.sub(r'^https?://', '', value)
+    value = re.sub(r'^www\.', '', value)
+    value = re.sub(r'\.(?:com|co|in|net|org|io|ai|uk|us)(?:/.*)?$', '', value)
+    words = re.findall(r'[\w]+', value)
+    while words and words[-1] in {'ltd', 'limited', 'llc', 'inc', 'corp', 'corporation', 'pvt', 'private'}:
+        words.pop()
+    return ''.join(words)
+
+
+def similar_client_name(left, right):
+    left, right = normalized_client_name(left), normalized_client_name(right)
+    return bool(left and right and (left == right or
+        min(len(left), len(right)) >= 5 and SequenceMatcher(None, left, right).ratio() >= 0.88))
+
+
 def duplicate_exists(connection, values, owner, exclude_id=0):
-    """Detect duplicates within ownership without returning private records.
+    """Return an existing matching client across all owners.
 
     Call under BEGIN IMMEDIATE to serialize competing creates/edits. Existing
     duplicate legacy rows remain intact; inactive rows also reserve identity.
@@ -165,12 +256,19 @@ def duplicate_exists(connection, values, owner, exclude_id=0):
     candidate = decode(values)
     key, emails, phones = identities(candidate)
     rows = connection.execute(
-        'SELECT * FROM client_leads WHERE created_by = ? AND id != ?',
-        (owner, exclude_id),
+        'SELECT * FROM client_leads WHERE deleted_at IS NULL AND id != ?',
+        (exclude_id,),
     )
+    similar = None
     for row in rows:
         other_key, other_emails, other_phones = identities(decode(row))
-        if (key == other_key
-                or emails & other_emails or phones & other_phones):
-            return True
-    return False
+        matched_email = bool(emails & other_emails)
+        matched_phone = bool(phones & other_phones)
+        if matched_email or matched_phone:
+            reasons = [reason for reason, matched in (('email', matched_email), ('phone', matched_phone)) if matched]
+            return {'id': row['id'], 'name': row['name'], 'company': row['company'],
+                    'match_reason': reasons}
+        if similar is None and (similar_client_name(candidate['name'], row['name']) or key == other_key):
+            similar = {'id': row['id'], 'name': row['name'], 'company': row['company'],
+                       'match_reason': ['name']}
+    return similar

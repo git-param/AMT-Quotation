@@ -1,4 +1,4 @@
-/* Clients & Orders — directory, client drawer and profile.
+/* Clients & PI — directory, client drawer and profile.
    Business rules are unchanged: every API call, permission flag and ownership
    rule below comes straight from the previous implementation. */
 let profileVersion = 0;
@@ -13,7 +13,8 @@ let lastFocus = null;
 let lastOpenedId = null;
 let searchTimer = null;
 let toastTimer = null;
-const scalarFields = ['name', 'email', 'phone'];
+const scalarFields = ['name', 'email'];
+let callingCodes = {};
 const byId = id => document.getElementById(id);
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const scrollBehavior = () => (reduceMotion.matches ? 'auto' : 'smooth');
@@ -218,7 +219,7 @@ function renderLead(lead) {
         ? [lead.email && h('span', { class: 'cl-line', text: lead.email }), lead.phone && h('span', { class: 'cl-line', text: lead.phone })]
         : [h('span', { class: 'cl-muted', text: 'No contact details' })])),
     h('div', { class: 'cl-cell cl-owner', 'data-label': 'Owner', text: lead.creator_name || '-' }),
-    h('div', { class: 'cl-cell', 'data-label': 'Orders' },
+    h('div', { class: 'cl-cell', 'data-label': 'PI' },
       h('button', {
         type: 'button', class: 'cl-orders', onclick: open,
         'aria-label': `${orders} ${orders === 1 ? 'order' : 'orders'}, ${pending} pending. Open ${lead.name}`,
@@ -303,15 +304,51 @@ byId('toggleFilters').onclick = () => {
   panel.hidden = !panel.hidden;
   byId('toggleFilters').setAttribute('aria-expanded', String(!panel.hidden));
 };
+byId('toggleFilters').setAttribute('aria-expanded', String(!byId('morePanel').hidden));
 byId('previousPage').onclick = () => { if (currentPage > 1) { currentPage--; load().catch(fail); } };
 byId('nextPage').onclick = () => { if (currentPage < totalPages) { currentPage++; load().catch(fail); } };
 byId('pageSize').onchange = () => { currentPage = 1; load().catch(fail); };
 
 /* ───────────── create / edit drawer ───────────── */
 const editor = byId('leadEditor');
+let suggestionTimer = null;
+let suggestionVersion = 0;
+let duplicateFound = false;
+function clearSuggestions() {
+  clearTimeout(suggestionTimer);
+  suggestionVersion++;
+  duplicateFound = false;
+  byId('clientSuggestions').replaceChildren();
+  byId('clientSuggestions').hidden = true;
+  if (editingId === null) byId('save').disabled = false;
+}
+byId('name').addEventListener('input', () => {
+  clearSuggestions();
+  if (editingId !== null || readOnly || byId('name').value.trim().length < 3) return;
+  const version = suggestionVersion;
+  suggestionTimer = setTimeout(async () => {
+    try {
+      const {clients} = await api('/api/leads/suggestions?q=' + encodeURIComponent(byId('name').value.trim()));
+      if (version !== suggestionVersion || editingId !== null) return;
+      const panel = byId('clientSuggestions');
+      panel.replaceChildren();
+      duplicateFound = clients.some(client => client.is_duplicate);
+      byId('save').disabled = duplicateFound;
+      if (!clients.length) { panel.hidden = true; return; }
+      panel.append(h('strong', {text: duplicateFound ? 'This client already exists. Open it instead.' : 'Similar clients already exist'}));
+      for (const client of clients) {
+        panel.append(h('button', {type: 'button', class: 'cl-suggestion',
+          onclick: () => { closeForm({restore: false}); openDetails(client.id).catch(fail); }},
+          client.name + (client.company ? ` · ${client.company}` : '') + (client.is_duplicate ? ' · Existing client' : '')));
+      }
+      panel.hidden = false;
+    } catch (error) { if (version === suggestionVersion) fail(error); }
+  }, 250);
+});
 function syncContactsHint() { byId('contactsHint').hidden = byId('contacts').children.length > 0; }
 function resetForm() {
   editingId = null; readOnly = false; formDirty = false;
+  clearSuggestions();
   byId('leadForm').reset();
   byId('contacts').replaceChildren();
   byId('leadForm').querySelectorAll('input, select, textarea, button').forEach(control => { control.disabled = false; });
@@ -336,6 +373,7 @@ function closeForm({ restore = true } = {}) {
   if (editor.open) editor.close();
 }
 editor.addEventListener('close', () => {
+  clearSuggestions();
   byId('addLead').setAttribute('aria-expanded', 'false');
   document.body.classList.remove('cl-modal-open');
   if (restoreFocus) (lastFocus && document.contains(lastFocus) ? lastFocus : byId('addLead')).focus();
@@ -373,12 +411,26 @@ function addContact(person = {}) {
 byId('addContact').onclick = () => { formDirty = true; addContact().querySelector('input').focus(); };
 function formDetails() {
   const details = Object.fromEntries(scalarFields.map(field => [field, byId(field).value]));
+  details.phone_country_code = byId('phoneCountryCode').value.replace(/\s+/g, '');
+  details.phone_number = byId('phoneNumber').value.replace(/\s+/g, ' ').trim();
+  details.country = byId('country').value.trim();
+  byId('phoneCountryCode').value = details.phone_country_code;
+  byId('phoneNumber').value = details.phone_number;
   ['emails', 'phones'].forEach(field => { details[field] = byId(field).value.split(/\n/).map(value => value.trim()).filter(Boolean); });
   details.contact_persons = [...byId('contacts').children].map(row => Object.fromEntries([...row.querySelectorAll('input')].map(input => [input.dataset.field, input.value])));
   details.enquiry_source_id = byId('enquiry_source_id').value ? Number(byId('enquiry_source_id').value) : null;
   return details;
 }
 async function loadOptions() {
+  if (!Object.keys(callingCodes).length) {
+    const [codes, countries] = await Promise.all([
+      fetch('/static/common/calling-codes.json').then(response => response.json()),
+      fetch('/static/common/countries.json').then(response => response.json()),
+    ]);
+    callingCodes = codes;
+    const countryNames = [...new Set([...countries, ...Object.keys(codes)])].sort();
+    byId('clientCountries').replaceChildren(...countryNames.map(country => h('option', { value: country })));
+  }
   const data = await api('/api/leads/options');
   const creator = byId('filterCreator').value;
   byId('filterCreator').replaceChildren(new Option('All accessible creators', ''), ...data.creators.map(u => new Option(u.username, u.id)));
@@ -388,6 +440,37 @@ async function loadOptions() {
   if ([...byId('filterSource').options].some(o => o.value === oldSource)) byId('filterSource').value = oldSource;
   byId('enquiry_source_id').replaceChildren(new Option('Not specified', ''), ...data.sources.map(s => new Option(s.name, s.id)));
 }
+function detectClientCountry() {
+  const code = byId('phoneCountryCode').value.replace(/\s+/g, '');
+  if (!code) {
+    byId('country').value = '';
+    return;
+  }
+  const currentCountry = byId('country').value.trim().toUpperCase();
+  if (callingCodes[currentCountry] === code) return;
+  const preferred = { '+1': 'UNITED STATES', '+7': 'RUSSIA', '+44': 'UNITED KINGDOM' };
+  if (preferred[code]) {
+    byId('country').value = preferred[code];
+    return;
+  }
+  const match = Object.entries(callingCodes).find(([, callingCode]) => callingCode === code);
+  byId('country').value = match ? match[0] : '';
+}
+function syncCallingCodeFromCountry() {
+  const country = byId('country').value.trim().toUpperCase();
+  const code = callingCodes[country];
+  byId('phoneCountryCode').value = code || '';
+}
+byId('phoneCountryCode').addEventListener('input', detectClientCountry);
+
+byId('phoneNumber').addEventListener('input', () => {
+  const input = byId('phoneNumber');
+  input.value = input.value.replace(/[^0-9()\- ]/g, '').replace(/ {2,}/g, ' ');
+});
+byId('phoneNumber').addEventListener('blur', () => {
+  byId('phoneNumber').value = byId('phoneNumber').value.replace(/\s+/g, ' ').trim();
+});
+byId('country').addEventListener('input', syncCallingCodeFromCountry);
 function setSource(client) {
   const select = byId('enquiry_source_id');
   if (client.enquiry_source_id && ![...select.options].some(o => Number(o.value) === client.enquiry_source_id)) {
@@ -402,6 +485,17 @@ async function editClient(id) {
     readOnly = !current.can_edit;
     editingId = current.id;
     scalarFields.forEach(field => { byId(field).value = current[field]; });
+    const legacyPhone = String(current.phone || '').trim();
+    const compactLegacyPhone = legacyPhone.replace(/[ ()\-.]/g, '');
+    const detectedCode = Object.values(callingCodes).filter(code => compactLegacyPhone.startsWith(code))
+      .sort((a, b) => b.length - a.length)[0] || '';
+    byId('phoneCountryCode').value = current.phone_country_code || detectedCode;
+    byId('phoneNumber').value = current.phone_number || (detectedCode
+      ? legacyPhone.slice(detectedCode.length).trim()
+      : legacyPhone.replace(/^\+/, ''));
+    byId('country').value = current.country || current.shipping_address?.country || '';
+    if (byId('phoneCountryCode').value) detectClientCountry();
+    else syncCallingCodeFromCountry();
     setSource(current);
     byId('emails').value = (current.emails || []).join('\n');
     byId('phones').value = (current.phones || []).join('\n');
@@ -428,8 +522,8 @@ byId('leadForm').onsubmit = async event => {
     saved = await api(wasEditing ? `/api/leads/${editingId}` : '/api/leads', {
       method: wasEditing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(formDetails()),
     });
-  } catch (error) { setFormError(error.message); return; }
-  finally { byId('save').disabled = false; }
+  } catch (error) { setFormError(error.message); if (!wasEditing) byId('name').dispatchEvent(new Event('input')); return; }
+  finally { byId('save').disabled = duplicateFound; }
   resetForm();
   closeForm({ restore: false });
   try {

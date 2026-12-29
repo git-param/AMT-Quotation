@@ -8,6 +8,15 @@
     let defaultsLoaded = false, loadingDefaults = false, revision = 0;
     let unresolved = [];
     const uoms=['PCs','Lot','Kit','set'];
+    const itemConditions=['Used / Second Hand','New / Surplus','Refurbished','For part'];
+    const conditionOption=value=>{
+      const text=String(value||'').trim().toLowerCase();
+      if(/used|second\s*hand/.test(text))return itemConditions[0];
+      if(/new|surplus/.test(text))return itemConditions[1];
+      if(/refurb/.test(text))return itemConditions[2];
+      if(/part/.test(text))return itemConditions[3];
+      return '';
+    };
     const skuKey=sku=>sku.trim().toLowerCase();
     const existingSkuMessage=sku=>`SKU ${sku} is already in the draft. Increase the quantity of the existing draft item instead.`;
     function showError(message){
@@ -24,7 +33,7 @@
       if(!commercial)return '';
       const quantity=Number(row.quantity);
       if(!Number.isInteger(quantity)||quantity<=0)return `SKU ${row.sku}: enter a quantity of at least 1 (whole numbers only).`;
-      if(checkAvailability&&row.found&&row.stock!=null&&Number.isFinite(Number(row.stock))){
+      if(checkAvailability&&row.manual_entry!==true&&row.found&&row.stock!=null&&Number.isFinite(Number(row.stock))){
         const available=Number(row.stock);
         if(available<=0)return `SKU ${row.sku} cannot be added: out of stock (0 available).`;
         if(quantity>available)return `SKU ${row.sku} cannot be added: requested ${quantity}, but only ${available} available.`;
@@ -34,7 +43,7 @@
     host.classList.add('sku-drafts');
     if(commercial)host.classList.add('sku-drafts--order');
     host.replaceChildren();
-    const heading = document.createElement('h3'); heading.textContent = commercial ? 'Order SKU items' : 'Enquiry SKU items';
+    const heading = document.createElement('h3'); heading.textContent = commercial ? 'PI SKU items' : 'Enquiry SKU items';
     const hint = document.createElement('p'); hint.textContent = 'Enter SKUs (one per line or comma-separated)';
     const input = document.createElement('textarea'); input.rows = 3; input.placeholder = '1258\n2456'; input.setAttribute('aria-label','SKU codes');
     const tools = document.createElement('div'); tools.className = 'draft-tools';
@@ -46,7 +55,7 @@
     const tableBox = document.createElement('div'); tableBox.className = 'source-table';
     const table = document.createElement('table'); table.className = 'tbl';
     const head = document.createElement('thead'); const headRow = document.createElement('tr');
-    ['','SKU','Sr No','Description','Condition','Product Details & Pictures','Available QTY','Rate/Pcs (USD)','Rate/Pcs (INR)','Shipping','Lead Time','Image'].forEach(label => { const th = document.createElement('th'); th.textContent = label; headRow.append(th); }); head.append(headRow);
+    ['','SKU','Sr No','Description','Condition','Product Details & Pictures','Available Quantity','Rate/Pcs (USD)','Rate/Pcs (INR)','Shipping','Lead Time','Image'].forEach(label => { const th = document.createElement('th'); th.textContent = label; headRow.append(th); }); head.append(headRow);
     const allBox = document.createElement('input'); allBox.type='checkbox'; allBox.checked=true; allBox.setAttribute('aria-label','Include all SKU items'); headRow.children[0].append(allBox);
     const body = document.createElement('tbody'); table.append(head,body); tableBox.append(table);
     tools.append(fetchButton,manual,status); lookup.append(hint,input,tools); host.append(heading,lookup,tableBox);
@@ -115,21 +124,28 @@
       activeRow=Math.min(activeRow,rows.length-1);
       const row=rows[activeRow];
       const toolbar=document.createElement('div');toolbar.className='draft-edit-toolbar';
-      const label=document.createElement('span');label.textContent=commercial?'Edit order item':'Edit enquiry item';
+      const label=document.createElement('span');label.textContent=commercial?'Edit PI item':'Edit enquiry item';
       const picker=document.createElement('select');picker.setAttribute('aria-label','Choose SKU item to edit');
       rows.forEach((item,index)=>{const option=document.createElement('option');option.value=index;option.textContent=item.sku || 'Manual item';picker.append(option);});
       picker.value=activeRow;picker.onchange=()=>{activeRow=Number(picker.value);renderEditor();};toolbar.append(label,picker);
       const remove=document.createElement('button');remove.type='button';remove.className='btn-sm btn-del';remove.textContent='Remove item';remove.onclick=()=>{rows.splice(activeRow,1);render();};toolbar.append(remove);editBox.append(toolbar);
       const fields=document.createElement('div');fields.className='draft-edit-fields'+(commercial?' draft-commercial-fields':'');
-      [['sku','SKU / item code','text',100],['description','Description','text',2000],['quantity','Quantity','number'],['unit_price',`Agreed unit price (${row.currency})`,'number'],...(commercial?[['hsn_code','HSN code','text',20],['item_condition','Item condition','text',100],['uom','Unit of measure','text',30]]:[])].forEach(([key,title,type,max])=>{
+      [['sku','SKU / item code','text',100],['description','Description','text',2000],['quantity','Quantity','number'],['unit_price',`Agreed unit price (${row.currency})`,'number'],...(commercial?[['hsn_code','HSN code','text',20],['item_condition','Item condition','select',100],['uom','Unit of measure','text',30]]:[])].forEach(([key,title,type,max])=>{
         const label=document.createElement('label');label.textContent=title;label.className='draft-field-'+key;
-        const control=document.createElement(key==='uom'?'select':key==='description'?'textarea':'input');
+        const control=document.createElement(['uom','item_condition'].includes(key)?'select':key==='description'?'textarea':'input');
         if(!['description','uom'].includes(key))control.type=type;
         if(key==='uom')for(const unit of uoms){const option=document.createElement('option');option.value=unit;option.textContent=unit;control.append(option);}
-        control.value=row[key]||(key==='uom'?'PCs':'');control.required=row.included!==false&&(!commercial||!['hsn_code','item_condition'].includes(key));control.disabled=row.included===false;if(max)control.maxLength=max;
+        if(key==='item_condition'){
+          const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Choose item condition';control.append(placeholder);
+          for(const condition of itemConditions){const option=document.createElement('option');option.value=condition;option.textContent=condition;control.append(option);}
+        }
+        control.value=row[key]||(key==='uom'?'PCs':'');control.required=row.included!==false&&(!commercial||!['hsn_code','item_condition'].includes(key));
+        const catalogAmounts=row.catalog_prices?.[row.currency]||{};
+        const priceMissing=key==='unit_price'&&row.found!==false&&catalogAmounts.price==null&&catalogAmounts.sale_price==null&&(row.unit_price==null||row.unit_price==='');
+        control.disabled=row.included===false||(commercial&&row.manual_entry!==true&&!['quantity','uom','item_condition'].includes(key)&&!priceMissing&&!window.canEditCatalogSku);if(max)control.maxLength=max;
         if(type==='number'){control.min=key==='quantity'?'1':'0';control.step=key==='quantity'?'1':'0.01';}
         if(key==='hsn_code'&&sharedHsn){control.readOnly=true;control.title='Shared HSN code managed in Configuration';}
-        control.setAttribute('aria-label',title);control.oninput=()=>{
+        control.setAttribute('aria-label',title);control.oninput=control.onchange=()=>{
           if(key==='sku'){
             const duplicate=[...rows,...savedRows()].find(other=>other!==row&&skuKey(other.sku)&&skuKey(other.sku)===skuKey(control.value));
             if(duplicate){control.value=row.sku;showError(existingSkuMessage(duplicate.sku));return;}
@@ -161,7 +177,7 @@
       const duplicate=sku&&existingSku([sku]);
       if(duplicate){rejectExisting(duplicate);return false;}
       const curr=currency(),version=revision,target=JSON.stringify(scope());
-      if(!['USD','INR','AED','GBP','EUR'].includes(curr)){showError('Choose a deal currency first.');return false;}
+      if(!['USD','INR','AED','GBP','EUR','SGD'].includes(curr)){showError('Choose a deal currency first.');return false;}
       const finish=commercial&&!defaultsLoaded?window.skuFeedback?.startRequest('/api/sku-defaults'):null;
       try{
         if(commercial&&!defaultsLoaded){
@@ -174,7 +190,7 @@
         if(curr!==currency()||target!==JSON.stringify(scope()))throw new Error('Client or currency changed. Add the manual SKU again.');
         const existing=sku&&existingSku([sku]);
         if(existing){rejectExisting(existing);return false;}
-        rows.push({sku,description:'',quantity:'1',unit_price:'',currency:curr,hsn_code:sharedHsn,uom:'PCs'});activeRow=rows.length-1;
+        rows.push({sku,description:'',quantity:'1',unit_price:'',currency:curr,hsn_code:sharedHsn,uom:'PCs',manual_entry:true});activeRow=rows.length-1;
         render();status.className='draft-status';status.textContent=commercial&&sharedHsn?'Manual item added with the configured HSN code. Complete its description, quantity and price.':'Manual item added. Complete its details before saving.';
         editBox.querySelector?.('[aria-label="SKU / item code"]')?.focus();return true;
       }catch(error){if(version===revision)showError(error.message);return false;}
@@ -185,7 +201,7 @@
       if(fetching||loadingDefaults)return;
       const version=revision;
       const curr=currency();const skus=input.value.split(/[\n,;]+/).map(v=>v.trim()).filter(Boolean);
-      if(!['USD','INR','AED','GBP','EUR'].includes(curr)||!skus.length){showError('Choose a currency and enter at least one SKU.');return;}
+      if(!['USD','INR','AED','GBP','EUR','SGD'].includes(curr)||!skus.length){showError('Choose a currency and enter at least one SKU.');return;}
       const seen=new Set(),duplicates=[];
       for(const sku of skus){const key=skuKey(sku);if(seen.has(key))duplicates.push(sku);seen.add(key);}
       if(duplicates.length){showError(`Duplicate SKUs: ${duplicates.join(', ')}. Enter each SKU only once.`);return;}
@@ -234,7 +250,7 @@
             if(!unresolved.some(item=>item.sku===draft.sku))unresolved.push({sku:draft.sku,unavailable:draft.lookup_status==='unavailable'||/lookup unavailable/i.test(draft.error||'')});
             continue;
           }
-          if(commercial){draft.item_condition=draft.condition||'';draft.hsn_code=sharedHsn||draft.hsn_code||'';draft.uom='PCs';}
+          if(commercial){draft.item_condition=conditionOption(draft.condition);draft.condition=draft.item_condition;draft.hsn_code=sharedHsn||draft.hsn_code||'';draft.uom='PCs';draft.manual_entry=false;}
           if (Number.isInteger(Number(draft.quantity))) draft.quantity = String(Number(draft.quantity));
           rows.push({...draft});added++;
         }
@@ -267,12 +283,16 @@
           renderEditor();
           throw new Error('Complete each selected item with a positive whole-number quantity and a valid price (up to 2 decimals).');
         }
-        return selected.map(row=>Object.fromEntries(['sku','description','quantity','unit_price','currency',...(commercial?['hsn_code','item_condition','uom']:[])].map(key=>[key,row[key]||(key==='uom'?'PCs':'')])));
+        return selected.map(row=>{
+          const values=Object.fromEntries(['sku','description','quantity','unit_price','currency',...(commercial?['hsn_code','item_condition','uom','manual_entry']:[])].map(key=>[key,key==='manual_entry'?row[key]===true:row[key]||(key==='uom'?'PCs':'')]));
+          if(commercial){const amounts=row.catalog_prices?.[row.currency]||{};values.catalog_original_price=amounts.price??null;values.catalog_sale_price=amounts.sale_price??null;}
+          return values;
+        });
       },
       currencyChanged() { rows.forEach(row=>{row.currency=currency();row.unit_price='';});render();status.textContent='Currency changed. Fetch again or enter unit prices in the chosen currency.'; },
       reset() { revision++;rows=[];unresolved=[];activeRow=0;input.value='';status.textContent='';renderLookupNotice();render(); }
     };
-    if(save)save.onclick=async()=>{save.disabled=true;try{const lines=editor.values();status.className='draft-status';status.textContent='Checking current stock and saving SKU items...';await onSave(lines);editor.reset();status.textContent='SKU lines saved.';}catch(error){showError(error.message);}finally{save.disabled=false;}};
+    if(save)save.onclick=async()=>{save.disabled=true;try{const lines=editor.values();status.className='draft-status';status.textContent=lines.some(line=>line.manual_entry!==true)?'Checking current stock for catalog items and saving SKU items...':'Saving manually entered SKU items...';await onSave(lines);editor.reset();status.textContent='SKU lines saved.';}catch(error){showError(error.message);}finally{save.disabled=false;}};
     render();return editor;
   };
 })();

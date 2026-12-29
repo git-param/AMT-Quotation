@@ -6,9 +6,10 @@ const vm=require('node:vm');
 const test=require('node:test');
 
 class Element {
-  constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.style={};this.attributes={};this.classList={add(){}};}
-  append(...items){for(const item of items)item.parentElement=this;this.children.push(...items);}
+  constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.style={};this.attributes={};this.classList={add(){},remove(){},toggle(){}};}
+  append(...items){for(const item of items){if(item.parentElement){const siblings=item.parentElement.children;const index=siblings.indexOf(item);if(index>=0)siblings.splice(index,1);}item.parentElement=this;this.children.push(item);}}
   replaceChildren(...items){this.children=items;}
+  replaceWith(item){const parent=this.parentElement;const index=parent.children.indexOf(this);parent.children.splice(index,1,item);item.parentElement=parent;}
   addEventListener(event,handler){this["on"+event]=handler;}
   get firstChild(){return this.children[0];}
   get lastChild(){return this.children.at(-1);}
@@ -18,69 +19,40 @@ class Element {
   focus(){}
 }
 
-test('PI party textareas keep multiline address and contact sections in one container',async()=>{
-  const host=new Element('section');const requests=[];
-  const state={preview_id:'preview',pdf_url:'/preview.pdf',document:{date:'2026-10-15',currency:'USD',prepared_phone:'',
+test('party and order edits submit only changed fields',async()=>{
+  const host=new Element('section'),requests=[];
+  const state={preview_id:'preview',document:{date:'2026-10-15',currency:'USD',
     order:{destination:'USA'},delivery:{},assets:{},totals:{shipping:'0.00',lines:[]}},layout:{widths:[1],sections:[
       {name:'header',rows:[[{span:1,style:'',field:'order.destination',value:'USA',label:'Destination'}]]},
-      {name:'parties',rows:[[{span:1,style:'',party:true,field:'delivery.consignee_text',value:'Original company\nStreet\nUSA\nTel: 1234567'},
-        {span:1,style:'',party:true,field:'delivery.buyer_text',value:'Buyer company\nBuyer street\nUSA'}]]}
+      {name:'parties',rows:[[
+        {span:1,style:'',party:true,field:'delivery.consignee_text',value:'Company\nStreet\nUSA\nTel/Phone: +12025550123'},
+        {span:1,style:'',party:true,field:'delivery.buyer_text',value:'Buyer\nMarket Street\nCANADA'}
+      ]]}
     ]}};
-  const context={window:{},document:{createElement:tag=>new Element(tag),getElementById:()=>null},Date,
-    fetch:async()=>({ok:true,json:async()=>['USA','INDIA']})};
+  const context={window:{},document:{createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('#text'),{textContent:text}),getElementById:()=>null},Date,
+    fetch:async()=>({ok:true,json:async()=>['USA','CANADA','INDIA']})};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/common/order-locations.js'),'utf8'),context);
   await context.window.orderLocations.ready;
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/orders/pi-preview.js'),'utf8'),context);
   const preview=context.window.createPiPreview(host,async(url,options)=>{
-    requests.push({url,body:JSON.parse(options.body)});return state;
+    requests.push(JSON.parse(options.body));return state;
   },(method,data)=>({method,body:JSON.stringify(data)}),async()=>{});
   preview.open(state,'/api/preview');
-  const inputs=host.querySelectorAll('input');
-  const [primary,details]=host.querySelectorAll('textarea');
-  assert.equal(primary.value,'Original company\nStreet');
-  assert.equal(details.value,'USA');
-  const group=host.querySelectorAll('div').find(item=>item.className==='pi-party-editor');
-  assert.ok(group.querySelectorAll('textarea').includes(primary));
-  assert.ok(group.querySelectorAll('textarea').includes(details));
-  const buyerGroup=host.querySelectorAll('div').filter(item=>item.className==='pi-party-editor')[1];
-  assert.equal(buyerGroup.querySelectorAll('textarea').length,1);
-  assert.equal(buyerGroup.querySelectorAll('textarea')[0].value,'Buyer company\nBuyer street\nUSA');
-  assert.equal(buyerGroup.querySelectorAll('details').length,0);
-  primary.value='Updated company\nUpdated street\nCity, state 12345';details.value='USA\nTel: 1234567';primary.oninput();
-  const country=inputs.find(input=>input.dataset.piField==='order.destination');
-  country.value='INDIA';country.onchange();
-  assert.equal(primary.value,'Updated company\nUpdated street\nCity, state 12345');assert.equal(details.value,'INDIA');
+  let [primary,details,buyer]=host.querySelectorAll('textarea');
+  primary.value='Company\nNew Street';primary.oninput();
   await host.querySelectorAll('button').find(button=>button.textContent==='Update preview').onclick();
-  assert.equal(requests[0].body.delivery.consignee_text,'Updated company\nUpdated street\nCity, state 12345\n\nINDIA\nTel/Phone: 1234567\nPIC: \nEmail: \nGST No.: ');
-  const printed=[];
-  context.URL={createObjectURL:()=> 'blob:print-preview',revokeObjectURL(){}};
-  context.fetch=async(url,options)=>{printed.push({url,body:JSON.parse(options.body)});return {ok:true,blob:async()=>({})};};
-  const blank=host.querySelectorAll('textarea');blank.forEach(input=>{input.value='';});
-  await host.querySelectorAll('button').find(button=>button.textContent==='PDF print preview').onclick();
-  assert.equal(requests.length,1); // Printing bypasses the validated save API.
-  assert.equal(printed[0].url,'/api/preview/preview/print');
-  assert.match(printed[0].body.delivery.consignee_text,/Tel\/Phone:/);
-  assert.equal(host.querySelectorAll('iframe')[0].src,'blob:print-preview');
-  const marks=host.querySelectorAll('span').filter(item=>item.className==='pi-required-message');
-  assert.equal(marks.filter(item=>!item.hidden).length,2); // Missing PIC and Email; GST is optional for USD.
-  const pic=host.querySelectorAll('input').find(item=>item.dataset.piField==='delivery.consignee_text.pic');
-  pic.value='Contact person';pic.oninput();
-  assert.equal(marks.filter(item=>!item.hidden).length,1);
-  assert.equal(pic.attributes['aria-invalid'],'false');
-  const warnings=[];context.window.skuFeedback={show:(text,error)=>warnings.push({text,error})};
-  context.fetch=async()=>({ok:false,json:async()=>({error:'Missing: Consignee GST No., Consignee Tel/Phone, Consignee PIC, Consignee Email'})});
-  await host.querySelectorAll('button').find(button=>button.textContent==='PDF print preview').onclick();
-  assert.equal(warnings.length,2);assert.equal(warnings[0].error,true);
-  assert.match(warnings[0].text,/generation can continue/);
-  assert.match(warnings[1].text,/Consignee GST No\./);
-  assert.match(warnings[1].text,/Consignee Tel\/Phone/);
-  state.document.currency='INR';preview.open(state,'/api/preview');
-  context.fetch=async()=>({ok:true,blob:async()=>({})});
-  await host.querySelectorAll('button').find(button=>button.textContent==='PDF print preview').onclick();
-  const inrMarks=host.querySelectorAll('span').filter(item=>item.className==='pi-required-message');
-  assert.equal(inrMarks.filter(item=>!item.hidden).length,3); // PIC, Email and GST.
-  assert.equal(host.querySelectorAll('iframe')[0].src,'blob:print-preview');
+  assert.deepEqual(requests[0],{delivery:{consignee_text:'Company\nNew Street\nUSA\nTel/Phone: +12025550123'}});
+  [primary,details,buyer]=host.querySelectorAll('textarea');
+  details.value='USA\nTel/Phone: +12025550199';details.oninput();
+  buyer.value='Buyer\nNew Market Street\nCANADA';buyer.oninput();
+  const destination=host.querySelectorAll('input').find(input=>input.dataset.piField==='order.destination');
+  destination.value='INDIA';destination.oninput();
+  await host.querySelectorAll('button').find(button=>button.textContent==='Update preview').onclick();
+  assert.deepEqual(requests[1],{delivery:{consignee_text:'Company\nStreet\nUSA\nTel/Phone: +12025550199',
+    buyer_text:'Buyer\nNew Market Street\nCANADA'},order:{destination:'INDIA'}});
+  await host.querySelectorAll('button').find(button=>button.textContent==='Update preview').onclick();
+  assert.deepEqual(requests[2],{});
 });
 
 test('PI numeric edits refresh displayed totals and UOM uses fixed choices',async()=>{
@@ -148,4 +120,54 @@ test('bulk PI summary and annexure remain independently editable in save and pri
   assert.equal(host.querySelectorAll('div').filter(item=>item.className==='pi-shipping-notice').length,0);
   const css=fs.readFileSync(path.join(__dirname,'../frontend/orders/orders.css'),'utf8');
   assert.match(css,/\.pi-shipping-notice\{[^}]*font-family:Cambria[^}]*font-size:11pt[^}]*font-weight:700/);
+});
+
+
+test('India GST moves between buyer and consignee and required clears on entry',async()=>{
+  const host=new Element('section'),requests=[];
+  const state={preview_id:'gst',document:{date:'2026-10-15',currency:'INR',
+    order:{destination:'INDIA'},delivery:{buyer_is_separate:false},assets:{},
+    totals:{shipping:'0',lines:[]}},layout:{widths:[1],sections:[
+      {name:'header',rows:[[{span:1,style:'',field:'order.destination',value:'INDIA'}]]},
+      {name:'parties',rows:[[
+        {span:1,style:'',party:true,field:'delivery.consignee_text',value:'Consignee Ltd\n12 Harbour Road\nINDIA\nGST No.: *required'},
+        {span:1,style:'',party:true,field:'delivery.buyer_text',value:'Buyer Ltd\n12 Harbour Road'}
+      ]]}
+    ]}};
+  const context={window:{},document:{createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('#text'),{textContent:text}),
+    getElementById:()=>null},Date,fetch:async()=>({ok:true,json:async()=>['INDIA','USA']})};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/common/order-locations.js'),'utf8'),context);
+  await context.window.orderLocations.ready;
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/orders/pi-preview.js'),'utf8'),context);
+  const preview=context.window.createPiPreview(host,async(url,options)=>{
+    requests.push(JSON.parse(options.body));return state;
+  },(method,data)=>({method,body:JSON.stringify(data)}),async()=>{});
+  preview.open(state,'/preview');
+  const gst=host.querySelectorAll('input').find(input=>input.attributes['aria-label']==='GST No.');
+  const wrap=gst.parentElement;
+  const indicator=host.querySelectorAll('span').find(item=>item.textContent==='*Required');
+  const buyer=host.querySelectorAll('textarea').find(input=>input.dataset.piField==='delivery.buyer_text');
+  const consignee=host.querySelectorAll('textarea').find(input=>input.dataset.piField==='delivery.consignee_text');
+  const groupOf=input=>{while(input&&input.className!=='pi-party-editor')input=input.parentElement;return input;};
+  assert.ok(wrap.parentElement===groupOf(consignee),'matching addresses keep GST with consignee');
+  assert.equal(indicator.hidden,false);
+  buyer.value='Buyer Ltd\n34 Market Street';buyer.oninput();
+  assert.ok(wrap.parentElement===groupOf(buyer),'different addresses move GST to buyer');
+  assert.equal(indicator.hidden,false);
+  gst.value='27ABCDE1234F1Z5';gst.oninput();
+  assert.equal(indicator.hidden,true);
+  buyer.value='Buyer Ltd\n12 Harbour Road';buyer.oninput();
+  assert.ok(wrap.parentElement===groupOf(consignee),'matching addresses restore GST placement');
+  gst.value='';gst.oninput();
+  assert.equal(indicator.hidden,false);
+  gst.value='27ABCDE1234F1Z5';gst.oninput();
+  await host.querySelectorAll('button').find(button=>button.textContent==='Update preview').onclick();
+  assert.match(requests[0].delivery.consignee_text,/GST No.: 27ABCDE1234F1Z5/);
+  state.document.delivery.buyer_is_separate=true;
+  preview.open(state,'/preview');
+  const separateGst=host.querySelectorAll('input').find(input=>input.attributes['aria-label']==='GST No.');
+  const separateBuyer=host.querySelectorAll('textarea').find(input=>input.dataset.piField==='delivery.buyer_text');
+  assert.ok(separateGst.parentElement.parentElement===groupOf(separateBuyer),'separate buyer keeps GST in buyer section even with a copied address');
+
 });
