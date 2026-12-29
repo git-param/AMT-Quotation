@@ -389,7 +389,7 @@ def order_lines(order_id, line_id=None):
             return jsonify(error='Active order line not found.'), 404
         data = request.get_json(silent=True)
         if request.method == 'DELETE':
-            if not order['can_delete']:
+            if not order['can_delete_line']:
                 return jsonify(error='SKU deletion is not permitted.'), 403
             connection.execute(
                 'UPDATE order_sku_lines SET is_active = 0, updated_by = ?, '

@@ -83,12 +83,14 @@ def order_query(user, include_deleted=False):
     scope, parameters = visibility(user)
     edit, edit_parameters = edit_scope(user)
     deletion, delete_parameters = delete_scope(user)
+    line_deletion, line_delete_parameters = line_delete_scope(user)
     query = (
         'SELECT o.*, l.name AS client_name, l.company AS client_company, '
         'e.reference AS enquiry_reference, '
         'e.deleted_at AS enquiry_deleted_at, '
         'u.username AS owner_name, oc.username AS creator_name, '
         '(' + edit + ') AS can_edit, (' + deletion + ') AS can_delete, '
+        '(' + line_deletion + ') AS can_delete_line, '
         '((' + deletion + ') OR o.created_by=? OR l.created_by=?) AS can_delete_order '
         'FROM client_orders o JOIN client_leads l ON l.id = o.client_id '
         'JOIN users u ON u.id = l.created_by '
@@ -96,7 +98,13 @@ def order_query(user, include_deleted=False):
         'LEFT JOIN client_enquiries e ON e.id = o.enquiry_id WHERE (' + scope + ')'
     )
     if not include_deleted:query += ' AND o.deleted_at IS NULL'
-    return query, edit_parameters + delete_parameters + delete_parameters + [user['id'],user['id']] + parameters
+    return query, (edit_parameters + delete_parameters + line_delete_parameters
+                   + delete_parameters + [user['id'],user['id']] + parameters)
+
+
+def line_delete_scope(user):
+    """Treat SKU removal as an edit allowed to every client editor."""
+    return edit_scope(user)
 
 
 def read_order(connection, user, order_id):

@@ -222,6 +222,19 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const data = {date:doc.date,prepared_phone:doc.prepared_phone||'',order:{},delivery:{},shipping_charges:doc.totals.shipping,bank_charges:doc.totals.bank_charges||'0.00',
       lines:doc.totals.lines.map(line=>Object.fromEntries(["id","sku","description","hsn_code","item_condition","uom","quantity","unit_price"].map(key=>[key,line[key]])))};
     for(const item of inputs){if(item.path.endsWith('.line_total')||(item.input.dataset.discountedRate==='true'&&item.path.endsWith('.unit_price'))||(item.path==='annexure_quantity'&&!item.modified&&!doc.annexure_quantity)||(item.path==='amount_in_words'&&!item.modified&&!doc.amount_in_words))continue;const keys=item.path.split('.');let target=data;for(const key of keys.slice(0,-1))target=target[key];target[keys.at(-1)]=valueOf(item);}
+    const consignee=inputs.find(item=>item.path==='delivery.consignee_text');
+    if(consignee){
+      const [address,details]=window.orderLocations.partyParts(valueOf(consignee),data.order.destination||doc.order.destination);
+      const fieldValue=label=>details.split('\n').map(line=>line.match(new RegExp('^\\s*(?:'+label+')\\s*:\\s*(.*)$','i'))).find(Boolean)?.[1]||'';
+      const addressLines=address.split('\n');
+      const barePhones=addressLines.filter(line=>/^\s*\+?[0-9][0-9 ()-]{6,}\s*$/.test(line));
+      data.delivery.consignee_address=addressLines.filter(line=>!/^\s*\+?[0-9][0-9 ()-]{6,}\s*$/.test(line)).join('\n').trim();
+      data.delivery.consignee_emails=fieldValue('E-?mail').replace(/\*required/gi,'').split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
+      data.delivery.consignee_phones=[...fieldValue('Tel(?:/Phone)?|Telephone|Phone').replace(/\*required/gi,'').split(/[\n,]+/),...barePhones].map(value=>value.trim()).filter(value=>value.replace(/\D/g,'').length>=7);
+      const gst=window.orderLocations.gstNumber(valueOf(consignee));
+      data.delivery.consignee_gst_number=gst.includes('*required')?'':gst;
+      const pic=fieldValue('PIC');data.delivery.consignee_pic=pic.includes('*required')?'':pic;
+    }
     if(String(data.shipping_charges).trim().toLowerCase()==='free')data.shipping_charges='0.00';
     return data;
   }

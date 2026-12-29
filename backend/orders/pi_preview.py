@@ -198,9 +198,30 @@ def edit_invoice_preview(order_id, invoice_id):
             document['date'] = json.loads(invoice['snapshot_json']).get('date', document['date'])
         if not document.get('source_state'):
             return jsonify(error='This saved PI format cannot be edited.'), 409
+        current_state = details(connection, order)
+        delivery = document.get('delivery')
+        structured_consignee = ('consignee_text', 'consignee_address', 'consignee_emails',
+                                'consignee_phones', 'consignee_gst_number',
+                                'consignee_pic')
+        saved_consignee_text = delivery.get('consignee_text', '') if isinstance(delivery, dict) else ''
+        legacy_consignee_missing = (not isinstance(delivery, dict)
+                                    or any(key not in delivery for key in structured_consignee))
+        needs_consignee_rehydrate = (legacy_consignee_missing
+                                     and (not saved_consignee_text.strip()
+                                          or '*required' in saved_consignee_text.casefold()))
+        if needs_consignee_rehydrate:
+            rates = (document.get('source_conversion') or {}).get('exchange_rates')
+            if not rates:
+                rates = document.get('totals', {}).get('usd_inr_rate')
+            refreshed = prepare(current_state, user, invoice['currency'], rates,
+                                document.get('bulk_description'))
+            delivery = dict(delivery) if isinstance(delivery, dict) else {}
+            for key in structured_consignee:
+                delivery[key] = refreshed['delivery'].get(key, '' if key not in ('consignee_emails', 'consignee_phones') else [])
+            document['delivery'] = delivery
         document['source_invoice_id'] = invoice_id
         document['source_updated_at'] = order['updated_at']
-        document['source_state'] = details(connection, order)
+        document['source_state'] = current_state
         document['source_state']['order']['updated_at'] = order['updated_at']
         preview_id = uuid4().hex
         connection.execute(
