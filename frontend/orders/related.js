@@ -104,7 +104,7 @@ window.renderRelatedOrders = async (host, scope, canCreate) => {
           for(const [key,value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))icon.setAttribute(key,value);
           const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7');icon.append(path);remove.append(icon);
           remove.onclick=async()=>{
-            if(!window.confirm(`Are you sure you want to Delete PI ${order.reference}? Its history and deletion log will be retained.`))return;
+            if(!window.confirm(`Are you sure you want to delete PI ${order.reference}? Its saved invoice, order details and versions will be permanently deleted. The audit event will be retained.`))return;
             remove.disabled=true;
             try{
               const response=await fetch('/api/orders/'+order.id,{method:'DELETE'});const result=await response.json();

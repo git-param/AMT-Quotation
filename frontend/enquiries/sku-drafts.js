@@ -8,6 +8,15 @@
     let defaultsLoaded = false, loadingDefaults = false, revision = 0;
     let unresolved = [];
     const uoms=['PCs','Lot','Kit','set'];
+    const itemConditions=['Used / Second Hand','New / Surplus','Refurbished','For part'];
+    const conditionOption=value=>{
+      const text=String(value||'').trim().toLowerCase();
+      if(/used|second\s*hand/.test(text))return itemConditions[0];
+      if(/new|surplus/.test(text))return itemConditions[1];
+      if(/refurb/.test(text))return itemConditions[2];
+      if(/part/.test(text))return itemConditions[3];
+      return '';
+    };
     const skuKey=sku=>sku.trim().toLowerCase();
     const existingSkuMessage=sku=>`SKU ${sku} is already in the draft. Increase the quantity of the existing draft item instead.`;
     function showError(message){
@@ -121,15 +130,22 @@
       picker.value=activeRow;picker.onchange=()=>{activeRow=Number(picker.value);renderEditor();};toolbar.append(label,picker);
       const remove=document.createElement('button');remove.type='button';remove.className='btn-sm btn-del';remove.textContent='Remove item';remove.onclick=()=>{rows.splice(activeRow,1);render();};toolbar.append(remove);editBox.append(toolbar);
       const fields=document.createElement('div');fields.className='draft-edit-fields'+(commercial?' draft-commercial-fields':'');
-      [['sku','SKU / item code','text',100],['description','Description','text',2000],['quantity','Quantity','number'],['unit_price',`Agreed unit price (${row.currency})`,'number'],...(commercial?[['hsn_code','HSN code','text',20],['item_condition','Item condition','text',100],['uom','Unit of measure','text',30]]:[])].forEach(([key,title,type,max])=>{
+      [['sku','SKU / item code','text',100],['description','Description','text',2000],['quantity','Quantity','number'],['unit_price',`Agreed unit price (${row.currency})`,'number'],...(commercial?[['hsn_code','HSN code','text',20],['item_condition','Item condition','select',100],['uom','Unit of measure','text',30]]:[])].forEach(([key,title,type,max])=>{
         const label=document.createElement('label');label.textContent=title;label.className='draft-field-'+key;
-        const control=document.createElement(key==='uom'?'select':key==='description'?'textarea':'input');
+        const control=document.createElement(['uom','item_condition'].includes(key)?'select':key==='description'?'textarea':'input');
         if(!['description','uom'].includes(key))control.type=type;
         if(key==='uom')for(const unit of uoms){const option=document.createElement('option');option.value=unit;option.textContent=unit;control.append(option);}
-        control.value=row[key]||(key==='uom'?'PCs':'');control.required=row.included!==false&&(!commercial||!['hsn_code','item_condition'].includes(key));control.disabled=row.included===false||(commercial&&row.manual_entry!==true&&!['quantity','uom'].includes(key)&&!window.canEditCatalogSku);if(max)control.maxLength=max;
+        if(key==='item_condition'){
+          const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Choose item condition';control.append(placeholder);
+          for(const condition of itemConditions){const option=document.createElement('option');option.value=condition;option.textContent=condition;control.append(option);}
+        }
+        control.value=row[key]||(key==='uom'?'PCs':'');control.required=row.included!==false&&(!commercial||!['hsn_code','item_condition'].includes(key));
+        const catalogAmounts=row.catalog_prices?.[row.currency]||{};
+        const priceMissing=key==='unit_price'&&row.found!==false&&catalogAmounts.price==null&&catalogAmounts.sale_price==null&&(row.unit_price==null||row.unit_price==='');
+        control.disabled=row.included===false||(commercial&&row.manual_entry!==true&&!['quantity','uom','item_condition'].includes(key)&&!priceMissing&&!window.canEditCatalogSku);if(max)control.maxLength=max;
         if(type==='number'){control.min=key==='quantity'?'1':'0';control.step=key==='quantity'?'1':'0.01';}
         if(key==='hsn_code'&&sharedHsn){control.readOnly=true;control.title='Shared HSN code managed in Configuration';}
-        control.setAttribute('aria-label',title);control.oninput=()=>{
+        control.setAttribute('aria-label',title);control.oninput=control.onchange=()=>{
           if(key==='sku'){
             const duplicate=[...rows,...savedRows()].find(other=>other!==row&&skuKey(other.sku)&&skuKey(other.sku)===skuKey(control.value));
             if(duplicate){control.value=row.sku;showError(existingSkuMessage(duplicate.sku));return;}
@@ -234,7 +250,7 @@
             if(!unresolved.some(item=>item.sku===draft.sku))unresolved.push({sku:draft.sku,unavailable:draft.lookup_status==='unavailable'||/lookup unavailable/i.test(draft.error||'')});
             continue;
           }
-          if(commercial){draft.item_condition=draft.condition||'';draft.hsn_code=sharedHsn||draft.hsn_code||'';draft.uom='PCs';draft.manual_entry=false;}
+          if(commercial){draft.item_condition=conditionOption(draft.condition);draft.condition=draft.item_condition;draft.hsn_code=sharedHsn||draft.hsn_code||'';draft.uom='PCs';draft.manual_entry=false;}
           if (Number.isInteger(Number(draft.quantity))) draft.quantity = String(Number(draft.quantity));
           rows.push({...draft});added++;
         }

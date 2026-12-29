@@ -184,7 +184,7 @@ el('giveDiscount').onclick=()=>{
     const row=document.createElement('tr'),skuCell=document.createElement('td'),originalCell=document.createElement('td'),discountCell=document.createElement('td'),targetCell=document.createElement('td');
     const input=document.createElement('input');input.type='checkbox';input.name='discountSku';input.value=String(line.id);input.checked=Boolean(discount?.scope==='all'||discount?.line_ids.includes(line.id));input.onchange=updateDiscountSelection;
     const sku=document.createElement('span');sku.textContent=line.sku;skuCell.append(input,sku);
-    const original=Number(line.catalog_original_price??line.unit_price);originalCell.textContent=`${line.currency} ${formattedAmount(original)}`;
+    const original=Number(line.discount_base_price??line.catalog_original_price??line.unit_price);originalCell.textContent=`${current.order.currency} ${formattedAmount(original)}`;
     const oldPercent=discount?.line_percentages?.[String(line.id)]??(discount?(discount.type==='percent'?Number(discount.value):Number(discount.value)*(discount.type==='unit_amount'?1:1/Number(line.quantity))/original*100):0);
     const target=document.createElement('input');target.type='text';target.inputMode='decimal';target.readOnly=true;target.dataset.lineId=String(line.id);target.dataset.original=String(original);target.value=roundedDiscountPrice(original*(1-Number(oldPercent)/100)).toFixed(2);target.setAttribute('aria-label',`Calculated discounted price for ${line.sku}`);
     const rowDiscount=document.createElement('input');rowDiscount.type='text';rowDiscount.inputMode='decimal';rowDiscount.value=el('discountType').value==='amount'?(original-Number(target.value)).toFixed(2):compactDiscountNumber(oldPercent);rowDiscount.dataset.lineId=String(line.id);rowDiscount.setAttribute('aria-label',`Discount for ${line.sku}`);
@@ -205,7 +205,7 @@ async function persistDiscount(remove=false){
     const line_percentages={},line_amounts={};
     let useShared=scope!=='total'&&el('discountMethod').value==='shared'&&selected.every(input=>{const row=discountRowInputs.find(item=>item.dataset.lineId===input.value);return Number(row.value)===Number(el('discountValue').value||0);});
     if(scope!=='total')for(const input of selected){const row=discountRowInputs.find(item=>item.dataset.lineId===input.value),line=current.lines.find(item=>item.id===Number(input.value)),value=Number(row.value);if(!Number.isFinite(value)||value<0)throw new Error(`Enter a valid discount for SKU ${line.sku}.`);if(el('discountType').value==='amount')line_amounts[input.value]=value.toFixed(2);else line_percentages[input.value]=compactDiscountNumber(value);}
-    const data={type:scope==='total'?el('discountType').value:el('discountType').value==='amount'?'unit_amount':'percent',value:scope==='total'||useShared?el('discountValue').value:'0',scope,line_ids,show_on_pi:el('discountShow').checked,round_to_ten:el('discountRoundToTen').checked,...(scope==='total'||useShared?{}:el('discountType').value==='amount'?{line_amounts}:{line_percentages})};
+    const data={type:scope==='total'?el('discountType').value:el('discountType').value==='amount'?'unit_amount':'percent',value:scope==='total'||useShared?el('discountValue').value:'0',scope,line_ids,show_on_pi:el('discountShow').checked,round_to_ten:el('discountRoundToTen').checked,...(scope==='total'||useShared?{}:el('discountType').value==='amount'?{line_amounts,line_amounts_currency:current.order.currency}:{line_percentages})};
     await api(`/api/orders/${current.order.id}/discount`,remove?{method:'DELETE'}:json('PUT',data));
     await showDetails(current.order.id);message(remove?'Discount removed.':'Discount saved. PI amounts will include this discount.');
   }catch(error){
@@ -230,10 +230,10 @@ function action(label,callback,danger=false){
 }
 function cell(row,value){const td=document.createElement('td');td.textContent=value??'';row.append(td);return td;}
 async function deleteOrder(order){
-  if(!window.confirm(`Are you sure you want to Delete PI ${order.reference}? The order will be removed from active lists. Its history and who deleted it will be retained.`))return;
+  if(!window.confirm(`Are you sure you want to delete PI ${order.reference}? Its saved invoice, order details and versions will be permanently deleted. The audit event will be retained.`))return;
   await api(`/api/orders/${order.id}`,{method:'DELETE'});
   detailVersion++;formVersion++;current=null;invoicePreview.reset();el('detail').hidden=true;el('editor').hidden=true;
-  await load();message(`PI ${order.reference} deleted. Deletion recorded in the order deletion log.`);
+  await load();message(`PI ${order.reference} and its saved records deleted.`);
   if(params.get('embedded')==='1')window.parent.postMessage({type:'amt-order-close'},location.origin);
 }
 function addressText(address){return addressFields.map(key=>address?.[key]).filter(Boolean).join('\n')||'Not provided';}
@@ -556,19 +556,24 @@ async function showDetails(id) {
     const inputs={id:line.id,originalHsn:line.hsn_code||'',originalCondition:line.item_condition||''};
     for(const [key,label,limit,slot]of [['hsn_code','HSN code',20,'hsn'],['item_condition','Item condition',100,'condition']]){
       const td=cell(row,'');td.setAttribute('data-label',label);
-      if(order.can_edit&&(line.manual_entry||canEditPIReference)){
-        const input=document.createElement('input');input.type='text';input.maxLength=limit;input.value=line[key]||'';
-        input.placeholder=label==='HSN code'?'Enter HSN code':'Select or enter condition';input.className='commercial-input';
+      if(order.can_edit){
+        const input=document.createElement(key==='item_condition'?'select':'input');
+        if(key==='item_condition'){
+          const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Choose item condition';input.append(placeholder);
+          for(const condition of ['Used / Second Hand','New / Surplus','Refurbished','For part']){const option=document.createElement('option');option.value=condition;option.textContent=condition;input.append(option);}
+        }else{input.type='text';input.maxLength=limit;}
+        input.value=line[key]||'';
+        input.placeholder=label==='HSN code'?'Enter HSN code':'Choose item condition';input.className='commercial-input';
         input.setAttribute('aria-label',`${label} for ${line.sku}`);input.setAttribute('aria-invalid',String(!input.value));
         if(key==='hsn_code'&&current.shared_hsn_code){input.readOnly=true;input.title='Shared HSN code managed in Configuration';}
-        if(key==='item_condition')input.setAttribute('list','itemConditions');
-        input.oninput=()=>{input.setAttribute('aria-invalid',String(!input.value.trim()));updatePiReadiness();};
+        if(key==='hsn_code'&&!line.manual_entry&&!canEditPIReference){input.readOnly=true;input.title='Catalog SKU HSN details are managed by authorized users';}
+        input.oninput=input.onchange=()=>{input.setAttribute('aria-invalid',String(!input.value.trim()));updatePiReadiness();};
         td.append(input);inputs[slot]=input;
       }else{td.textContent=line[key]||'Not set';}
     }
     if(order.can_edit&&inputs.hsn&&inputs.condition)commercialInputs.push(inputs);
     const actions=cell(row,'');actions.className='order-item-row-actions';actions.setAttribute('data-label','Actions');
-    if(order.can_edit)actions.append(action('Edit',async()=>{if(commercialDirty())throw new Error('Save item details before opening the full line editor.');const latest=(await api(`/api/orders/${id}/lines/${line.id}`)).line;if(!latest.is_active)throw new Error('This line was removed.');editingLine=line.id;editingCatalogLocked=!latest.manual_entry&&!canEditPIReference;for(const [key,value] of Object.entries({lineSku:latest.sku,lineDescription:latest.description,lineQuantity:latest.quantity,linePrice:latest.unit_price,lineCurrency:latest.currency,lineHsn:current.shared_hsn_code||latest.hsn_code||'',lineCondition:latest.item_condition||'',lineUom:latest.uom||'PCs'}))el(key).value=value;for(const key of ['lineSku','lineDescription','linePrice','lineCurrency','lineHsn','lineCondition','lineUom']){const control=el(key);const locked=key!=='lineUom'&&key!=='lineDescription'&&!latest.manual_entry&&!canEditPIReference;if(control.tagName==='SELECT')control.disabled=locked;else control.readOnly=locked;}el('lineHsn').readOnly=Boolean(current.shared_hsn_code)||(!latest.manual_entry&&!canEditPIReference);el('lineForm').hidden=false;el('lineForm').scrollIntoView({behavior:'smooth'});}));
+    if(order.can_edit)actions.append(action('Edit',async()=>{if(commercialDirty())throw new Error('Save item details before opening the full line editor.');const latest=(await api(`/api/orders/${id}/lines/${line.id}`)).line;if(!latest.is_active)throw new Error('This line was removed.');editingLine=line.id;editingCatalogLocked=!latest.manual_entry&&!canEditPIReference;for(const [key,value] of Object.entries({lineSku:latest.sku,lineDescription:latest.description,lineQuantity:latest.quantity,linePrice:latest.unit_price,lineCurrency:latest.currency,lineHsn:current.shared_hsn_code||latest.hsn_code||'',lineCondition:latest.item_condition||'',lineUom:latest.uom||'PCs'}))el(key).value=value;for(const key of ['lineSku','lineDescription','lineQuantity','linePrice','lineCurrency','lineHsn','lineCondition','lineUom']){const control=el(key);const locked=key==='lineCondition'?false:key!=='lineUom'&&key!=='lineDescription'&&!latest.manual_entry&&!canEditPIReference;if(control.tagName==='SELECT')control.disabled=locked;else control.readOnly=locked;}el('lineHsn').readOnly=Boolean(current.shared_hsn_code)||(!latest.manual_entry&&!canEditPIReference);el('lineForm').hidden=false;el('lineForm').scrollIntoView({behavior:'smooth'});}));
     if(order.can_delete)actions.append(action('Delete',async()=>{if(!window.confirm(`Delete SKU ${line.sku}? History will be retained.`))return;await api(`/api/orders/${id}/lines/${line.id}`,{method:'DELETE'});await showDetails(id);},true));
     el('lineRows').append(row);
   });

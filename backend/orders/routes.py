@@ -174,15 +174,23 @@ def delete_order(order_id):
         if not order:return jsonify(error='PI not found.'),404
         if not order['can_delete_order']:return jsonify(error='PI deletion is not permitted.'),403
         snapshot=details(connection,order)
-        connection.execute("UPDATE client_orders SET deleted_by=?,deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
-            (user['id'],user['id'],order_id))
-        deleted_at=connection.execute('SELECT deleted_at FROM client_orders WHERE id=?',(order_id,)).fetchone()[0]
+        deleted_at=connection.execute("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')").fetchone()[0]
         record_action('order_delete', 'order', order_id,
                       {'reference': order['reference'], 'client_id': order['client_id'],
                        'deleted_at': deleted_at, 'snapshot': snapshot},
                       actor=user, connection=connection)
+        # A deleted PI must release its number. Remove dependent snapshots and
+        # generated artifacts in FK order; the audit event above retains a log.
+        connection.execute('DELETE FROM order_invoice_versions WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM invoice_previews WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_invoices WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_legacy_line_reviews WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_delivery_versions WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_revisions WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM order_sku_lines WHERE order_id=?',(order_id,))
+        connection.execute('DELETE FROM client_orders WHERE id=?',(order_id,))
         connection.commit()
-        return jsonify(message='PI deleted. History and deletion log retained.')
+        return jsonify(message='PI and its saved records deleted. The deletion audit log was retained.')
     finally:connection.rollback();connection.close()
 
 
@@ -514,17 +522,15 @@ def save_discount(order_id):
                         line['catalog_sale_price'] = format(sale, '.2f') if sale is not None else None
                     except (ValueError, ArithmeticError):
                         continue
-        discount = validate(data, state['lines'])
+        from backend.common.currencies import configured_rates, conversion_rates
+        source_currencies = {line['currency'] for line in state['lines']}
+        needs_conversion = any(code != order['currency'] for code in source_currencies)
+        rates = (conversion_rates(source_currencies | {order['currency']}) if needs_conversion
+                 else {'USD': '1', **configured_rates(connection)})
+        discount = validate(data, state['lines'], rates)
         state['order']['discount'] = discount
         if discount:
-            rate = None
-            if any(line['currency'] != order['currency'] for line in state['lines']):
-                from backend.quotation_tool.shopify import get_inr_rate
-                quoted = get_inr_rate()
-                if quoted is None:
-                    raise ValueError('The quotation exchange rate is unavailable. Try again shortly.')
-                rate = format(Decimal(str(quoted)).quantize(Decimal('0.000001')), '.6f')
-            calculate(state, order['currency'], rate, Decimal(0))
+            calculate(state, order['currency'], rates if needs_conversion else None, Decimal(0))
         connection.execute('UPDATE client_orders SET discount_json=?, updated_by=?, '
             "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
             (json.dumps(discount), user['id'], order_id))

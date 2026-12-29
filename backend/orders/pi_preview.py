@@ -449,8 +449,6 @@ def issue_preview(order_id):
         else:
             if pi_number_last_used(connection)!=counter or next_pi_reference(connection,user['id'])!=reference:
                 return jsonify(error='PI numbering configuration changed during generation. Generate the PI again.'),409
-            if connection.execute('SELECT 1 FROM order_invoices WHERE reference=?',(reference,)).fetchone():
-                return jsonify(error='This PI number already exists. Ask an admin to check the PI number sequence.'),409
             confirmed=allocate_pi_reference(connection,user['id'])
             if confirmed!=reference:raise ValueError('The PI number changed. Generate the PI again.')
         for snapshot in (doc['totals'],doc.get('source_conversion',{})):
@@ -484,6 +482,9 @@ def issue_preview(order_id):
         connection.commit()
         return issued_response(connection,order_id,invoice_id,doc)
     except ValueError as error:return validation_error(error)
-    except sqlite3.IntegrityError:
-        return jsonify(error='Another PI already uses that PI number.'),409
+    except sqlite3.IntegrityError as error:
+        # PI references are intentionally reusable. Return SQLite's specific
+        # integrity failure so unrelated FK/version constraints are not
+        # misreported as duplicate PI numbers.
+        return jsonify(error='Database rejected the PI save: '+str(error)),409
     finally:connection.rollback();connection.close()

@@ -77,12 +77,23 @@ def words_integer(value):
                 ' ' + words_integer(value % scale) if value % scale else '')
 
 
+def words_integer_indian(value):
+    """Spell integers with Indian lakh/crore grouping."""
+    if value < 1000:
+        return words_integer(value)
+    for scale, label in ((10**7, 'Crore'), (10**5, 'Lakh'), (1000, 'Thousand')):
+        if value >= scale:
+            return words_integer_indian(value // scale) + ' ' + label + (
+                ' ' + words_integer_indian(value % scale) if value % scale else '')
+
+
 def amount_words(value, currency):
     value = money(value)
     whole = int(value)
     cents = int((value - whole) * 100)
     major, minor = UNITS[currency]
-    return (words_integer(whole) + ' ' + major
+    integer_words = words_integer_indian(whole) if currency == 'INR' else words_integer(whole)
+    return (integer_words + ' ' + major
             + (' and ' + words_integer(cents) + ' ' + minor if cents else '') + ' Only')
 
 
@@ -134,6 +145,15 @@ def template(currency):
 def calculate(state, currency, rate, tax_rate):
     order = state['order']
     sources = {line['currency'] for line in state['lines']} | {order['currency']}
+    discount = order.get('discount') or {}
+    if discount.get('line_amounts'):
+        amount_currency = discount.get('line_amounts_currency')
+        if amount_currency:
+            sources.add(amount_currency)
+        else:
+            selected_ids = set(discount.get('line_ids') or ())
+            sources.update(line.get('source_currency') or line['currency'] for line in state['lines']
+                           if discount['scope'] in ('all', 'total') or line['id'] in selected_ids)
     conversion = any(code != currency for code in sources)
     exchange_rates = rate if isinstance(rate, dict) else None
     if conversion:
@@ -451,10 +471,6 @@ def generate_invoice(order_id):
             (order_id, order['pi_reference'])).fetchone()
         generated_reference = (existing_invoice['reference'] if existing_invoice
                                else allocate_pi_reference(connection, user['id']))
-        conflict = connection.execute('SELECT id FROM order_invoices WHERE reference=?',
-                                      (generated_reference,)).fetchone()
-        if conflict and (not existing_invoice or conflict['id'] != existing_invoice['id']):
-            raise ValueError('This PI number already exists. Ask an admin to check the PI number sequence.')
         order = dict(order)
         order['pi_reference'] = generated_reference
         state = details(connection, order)
@@ -554,15 +570,16 @@ def remove_invoice(order_id, invoice_id):
         invoice=connection.execute('SELECT id,reference,currency FROM order_invoices '
             'WHERE id=? AND order_id=? AND deleted_at IS NULL',(invoice_id,order_id)).fetchone()
         if not invoice:return jsonify(error='PI not found.'),404
-        connection.execute("UPDATE order_invoices SET deleted_by=?,deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
-            (user['id'],invoice_id))
+        connection.execute('DELETE FROM invoice_previews WHERE issued_invoice_id=?',(invoice_id,))
+        connection.execute('DELETE FROM order_invoice_versions WHERE invoice_id=?',(invoice_id,))
+        connection.execute('DELETE FROM order_invoices WHERE id=?',(invoice_id,))
         record_revision(connection,order_id,user,'edit')
         record_action('pi_remove', 'order', order_id,
                       {'invoice_id': invoice_id, 'reference': invoice['reference'],
                        'currency': invoice['currency']}, actor=user,
                       connection=connection)
         connection.commit()
-        return jsonify(message='PI removed.')
+        return jsonify(message='PI and its saved versions deleted.')
     finally:connection.rollback();connection.close()
 
 

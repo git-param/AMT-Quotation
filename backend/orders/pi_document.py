@@ -317,7 +317,26 @@ def edit(document, edits, *, allow_pi_reference=False):
                 converted = value * rate if source == 'USD' else value / rate
             discount['value'] = format(money(converted), '.2f')
         state['order']['discount'] = discount
-    doc['totals'] = calculate(state,doc['currency'],None,Decimal(doc['totals']['tax_rate']))
+    calculation_rate = None
+    discount = state['order'].get('discount') or {}
+    if discount.get('line_amounts'):
+        amount_currency = discount.get('line_amounts_currency')
+        if not amount_currency:
+            selected_ids = set(discount.get('line_ids') or ())
+            amount_currency = next((line.get('source_currency') or line['currency']
+                                    for line in lines
+                                    if discount['scope'] in ('all','total') or line['id'] in selected_ids),
+                                   doc['currency'])
+        if amount_currency != doc['currency']:
+            needed = {amount_currency,doc['currency']}
+            saved_rates = doc.get('source_conversion',{}).get('exchange_rates') or {}
+            if needed.issubset(saved_rates):
+                calculation_rate = saved_rates
+            elif needed.issubset({'USD','INR'}) and doc.get('source_conversion',{}).get('usd_inr_rate'):
+                calculation_rate = Decimal(doc['source_conversion']['usd_inr_rate'])
+            else:
+                calculation_rate = conversion_rates(needed)
+    doc['totals'] = calculate(state,doc['currency'],calculation_rate,Decimal(doc['totals']['tax_rate']))
     return sync_locations(doc)
 
 

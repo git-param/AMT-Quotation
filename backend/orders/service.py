@@ -2,7 +2,7 @@
 from backend.common.currencies import CURRENCIES
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
 
@@ -14,6 +14,20 @@ from backend.orders.parties import TEXT_FIELDS, text_delivery
 
 STATUSES = ('draft', 'confirmed', 'processing', 'dispatched', 'completed',
             'cancelled')
+ITEM_CONDITIONS = ('Used / Second Hand', 'New / Surplus', 'Refurbished', 'For part')
+
+
+def canonical_item_condition(value):
+    value = str(value or '').strip().lower()
+    if 'used' in value or 'second hand' in value:
+        return ITEM_CONDITIONS[0]
+    if 'new' in value or 'surplus' in value:
+        return ITEM_CONDITIONS[1]
+    if 'refurb' in value:
+        return ITEM_CONDITIONS[2]
+    if 'part' in value:
+        return ITEM_CONDITIONS[3]
+    return ''
 FIELDS = {'order_date': 10, 'pi_date': 10, 'po_reference': 100,
           'pi_reference': 100, 'payment_terms': 2000, 'delivery_terms': 500,
           'delivery_time': 200, 'dispatch_method': 200, 'notes': 5000,
@@ -49,6 +63,8 @@ def order_line(data, existing=None, allow_description_edit=False):
             continue
         values[key] = text(data.get(key, old.get(key, 'PCs' if key == 'uom' else '')),
                            limit, key)
+    if values['item_condition'] and values['item_condition'] not in ITEM_CONDITIONS:
+        raise ValueError('Choose a valid item condition from the list.')
     if not values['uom']:
         raise ValueError('Unit of measure is required.')
     if values['uom'] not in ('PCs','Lot','Kit','set') and (existing is None or 'uom' in data):
@@ -215,11 +231,24 @@ def details(connection, order):
     hsn = shared_hsn(connection)
     discount_snapshot = json.loads(order['discount_json'] or 'null')
     lines = []
+    from backend.common.currencies import configured_rates
+    discount_rates = {'USD': Decimal('1'), **{
+        code: Decimal(str(rate)) for code, rate in configured_rates(connection).items()
+        if rate is not None}}
     totals = {}
     for row in connection.execute(
             'SELECT * FROM order_sku_lines WHERE order_id = ? '
             'AND is_active = 1 ORDER BY id', (order['id'],)):
         line = serialize(row)
+        discount_base = Decimal(line.get('catalog_original_price') or line['unit_price'])
+        if line['currency'] != order['currency']:
+            source_rate = discount_rates.get(line['currency'])
+            target_rate = discount_rates.get(order['currency'])
+            line['discount_base_price'] = (format(
+                (discount_base / source_rate * target_rate).quantize(Decimal('.01'), rounding=ROUND_HALF_UP), '.2f')
+                if source_rate and target_rate else None)
+        else:
+            line['discount_base_price'] = format(discount_base, '.2f')
         if hsn:
             line['hsn_code'] = hsn
         source = line.pop('source_snapshot_json')
@@ -339,8 +368,23 @@ def insert_lines(connection, order_id, lines, actor):
             rates={'USD':Decimal(1),**configured_rates(connection)}
             for line in checked_lines:
                 product=(products or {}).get(line['sku'].strip().casefold())
-                if not product or (product.get('price') is None and product.get('sale_price') is None):
+                if not product:
                     raise ValueError('Catalog details could not be verified. Retry the SKU lookup.')
+                if product.get('price') is None and product.get('sale_price') is None:
+                    # Some external catalogs return useful SKU details without
+                    # pricing. Keep those details and the user's entered price.
+                    expected={'description':str(product.get('title') or '').strip(),
+                              'hsn_code':shared_hsn(connection) or ''}
+                    for key,value in expected.items():line.setdefault(key,value)
+                    line.setdefault('item_condition',canonical_item_condition(product.get('condition')))
+                    if not can_edit_catalog(get_current_user()) and any(
+                            line[key]!=value for key,value in expected.items()):
+                        raise ValueError('Lookup SKU details are fixed. Retry lookup to use current catalog details.')
+                    line['catalog_original_price_minor']=None
+                    line['catalog_sale_price_minor']=None
+                    line['policy_price_minor']=line['unit_price_minor']
+                    line['policy_currency']=line['currency']
+                    continue
                 factor=rates.get(line['currency'])
                 if not factor and line['currency']=='INR':
                     from backend.quotation_tool.shopify import get_inr_rate
@@ -358,9 +402,10 @@ def insert_lines(connection, order_id, lines, actor):
                 agreed=sale if sale is not None else original
                 check_reduction(Decimal(agreed)/100,Decimal(line['unit_price_minor'])/100,sku=line['sku'],connection=connection)
                 expected={'description':str(product.get('title') or '').strip(),
-                          'unit_price_minor':agreed,'item_condition':str(product.get('condition') or '').strip(),
+                          'unit_price_minor':agreed,
                           'hsn_code':shared_hsn(connection) or ''}
                 for key,value in expected.items():line.setdefault(key,value)
+                line.setdefault('item_condition',canonical_item_condition(product.get('condition')))
                 if not can_edit_catalog(get_current_user()) and any(line[key]!=value for key,value in expected.items()):
                     raise ValueError('Lookup SKU details are fixed. Retry lookup to use current catalog details.')
                 line['catalog_original_price_minor']=original

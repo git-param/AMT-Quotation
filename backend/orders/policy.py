@@ -76,7 +76,9 @@ def check_line_edit(values, existing, user, connection=None, allow_description_e
                         sku=old['sku'], connection=connection)
 
     if not old.get('manual_entry') and not can_edit_catalog(user):
-        fields = ('sku', 'unit_price_minor', 'currency', 'hsn_code', 'item_condition')
+        fields = ('sku', 'currency', 'hsn_code')
+        if old.get('catalog_original_price_minor') is not None or old.get('catalog_sale_price_minor') is not None:
+            fields += ('unit_price_minor',)
         if not allow_description_edit:
             fields += ('description',)
         if any(key in values and values[key] != old.get(key) for key in fields):
@@ -107,7 +109,10 @@ def check_preview_edits(document, edits, user):
                 pass
 
         if not source.get('manual_entry') and not can_edit_catalog(user):
-            for key in ('sku','unit_price','hsn_code','item_condition'):
+            fields=('sku','hsn_code')
+            if source.get('catalog_original_price') is not None or source.get('catalog_sale_price') is not None:
+                fields+=('unit_price',)
+            for key in fields:
                 same=str(change.get(key,original[key]))==str(original[key])
                 if key=='unit_price' and key in change:
                     try:same=Decimal(str(change[key]))==Decimal(str(original[key]))

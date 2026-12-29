@@ -461,21 +461,24 @@ def bulk_lookup():
                     price = product.get('sale_price')
                     if price is None:
                         price = product.get('price')
-                    price = Decimal(str(price))
-                    if not price.is_finite() or price < 0:
-                        raise InvalidOperation
-                    if currency != 'USD':
-                        if factors[currency] is None:
-                            row['error'] = 'Rate unavailable; configure the '+currency+' rate or enter the price manually.'
-                            results.append(row)
-                            continue
-                        price *= factors[currency]
-                    price = price.quantize(
-                        Decimal('0.01'), rounding=ROUND_HALF_UP
-                    )
-                    if price > Decimal('999999999.99'):
-                        raise InvalidOperation
-                    row['unit_price'] = format(price, '.2f')
+                    # Keep found catalog details even when a provider has no
+                    # price; the user can enter the agreed PI price in the editor.
+                    if price is not None:
+                        price = Decimal(str(price))
+                        if not price.is_finite() or price < 0:
+                            raise InvalidOperation
+                        if currency != 'USD':
+                            if factors[currency] is None:
+                                row['error'] = 'Rate unavailable; configure the '+currency+' rate or enter the price manually.'
+                                results.append(row)
+                                continue
+                            price *= factors[currency]
+                        price = price.quantize(
+                            Decimal('0.01'), rounding=ROUND_HALF_UP
+                        )
+                        if price > Decimal('999999999.99'):
+                            raise InvalidOperation
+                        row['unit_price'] = format(price, '.2f')
             except Exception:
                 row['error'] = 'Lookup unavailable; enter details manually.'
             results.append(row)

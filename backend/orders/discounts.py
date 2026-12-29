@@ -5,11 +5,11 @@ from backend.enquiries.lines import number
 CENT = Decimal('0.01')
 
 
-def validate(value, lines):
+def validate(value, lines, rates=None):
     if value is None:
         return None
     allowed = {'type', 'value', 'scope', 'line_ids', 'show_on_pi'}
-    optional = {'line_percentages', 'line_amounts', 'round_to_ten'}
+    optional = {'line_percentages', 'line_amounts', 'line_amounts_currency', 'round_to_ten'}
     if not isinstance(value, dict) or set(value) - allowed - optional or not allowed.issubset(value) or len(set(value) & {'line_percentages','line_amounts'}) > 1:
         raise ValueError('Provide the discount type, value, scope, SKU lines and PI visibility.')
     if 'round_to_ten' in value and type(value['round_to_ten']) is not bool:
@@ -42,6 +42,9 @@ def validate(value, lines):
             check_percent(Decimal(scaled)/100)
     percentages = value.get('line_percentages')
     amounts = value.get('line_amounts')
+    amounts_currency = value.get('line_amounts_currency')
+    if amounts_currency is not None and (amounts is None or amounts_currency not in ('USD','INR','AED','GBP','EUR')):
+        raise ValueError('Choose a valid currency for the per-SKU discount amounts.')
     per_line = percentages if percentages is not None else amounts
     if per_line is not None:
         expected_ids = {str(line['id']) for line in lines} if value['scope'] == 'all' else {str(i) for i in ids}
@@ -56,6 +59,13 @@ def validate(value, lines):
                 discount_amount = Decimal(number(raw_discount, 2, maximum, False)) / 100
                 source = by_id[raw_id]
                 base = Decimal(source.get('catalog_original_price') or source['unit_price'])
+                if amounts_currency and amounts_currency != source['currency']:
+                    factors = {'USD': Decimal(1), **{
+                        code: Decimal(str(rate)) for code, rate in (rates or {}).items()
+                        if rate is not None}}
+                    if source['currency'] not in factors or amounts_currency not in factors:
+                        raise ValueError('Configure exchange rates before entering a discount in a different currency.')
+                    base = base / factors[source['currency']] * factors[amounts_currency]
                 pct = discount_amount / base * 100 if base else Decimal(0)
                 clean_amounts[raw_id] = format(discount_amount, '.2f')
             else:
@@ -88,7 +98,7 @@ def apply(lines, discount, convert_amount, currency):
     def deduction(gross, line_id=None, quantity=1, source_currency=None):
         pct = Decimal(discount.get('line_percentages', {}).get(str(line_id), discount['value']))
         line_amount=discount.get('line_amounts',{}).get(str(line_id))
-        amount = (convert_amount(Decimal(line_amount),source_currency)*Decimal(quantity) if line_amount is not None
+        amount = (convert_amount(Decimal(line_amount),discount.get('line_amounts_currency') or source_currency)*Decimal(quantity) if line_amount is not None
                   else (gross * pct / 100).quantize(CENT, rounding=ROUND_HALF_UP) if discount.get('line_percentages') or discount['type'] == 'percent'
                   else convert_amount(value) * Decimal(quantity) if discount['type'] == 'unit_amount'
                   else convert_amount(value))
@@ -119,7 +129,7 @@ def apply(lines, discount, convert_amount, currency):
         if discount['show_on_pi']:
             pct_label = discount.get('line_percentages', {}).get(str(line['id']), discount['value']) + '%'
             unit_amount = discount.get('line_amounts', {}).get(str(line['id']))
-            label = ((line.get('source_currency') or currency) + ' ' + unit_amount + ' / unit' if unit_amount is not None
+            label = ((discount.get('line_amounts_currency') or line.get('source_currency') or currency) + ' ' + unit_amount + ' / unit' if unit_amount is not None
                      else pct_label if discount['type'] == 'percent' else currency + ' ' + format(amount, '.2f'))
             line['discount_label'] = 'Discount: ' + label + ' (-' + format(amount, '.2f') + ')'
     line_discount = sum((Decimal(line['discount_amount']) for line in result), Decimal(0))
