@@ -25,7 +25,7 @@
   let page = 1;
   let ready = false;    // True once every record has loaded
   let exporting = false;
-  const filters = {name: '', period: 'all', from: '', to: '', currency: ''};
+  const filters = {name: '', period: 'all', from: '', to: '', currency: '', types: []};
 
   /* ---------- Dates (always India time) ---------- */
 
@@ -140,7 +140,7 @@
   // Redraw the page from the loaded copies, keeping the current filters and page.
   function showCopies() {
     element('reportUpdated').textContent = ready ? `Updated ${formatUpdated(loadedAt)}` : '';
-    fillNameOptions();
+    fillFilterOptions();
     applyFilters(page);
   }
 
@@ -182,10 +182,16 @@
 
   /* ---------- Filtering ---------- */
 
-  // List each person once in the name box.
-  function fillNameOptions() {
+  // Return the type used for filters and colours; unknown types count as Other.
+  function typeGroup(copy) {
+    return TYPE_ORDER.includes(copy.type) ? copy.type : 'Other';
+  }
+
+  // List each person once in the name box, and offer Other only when it is used.
+  function fillFilterOptions() {
     const names = [...new Set(copies.map(copy => copy.name))].sort((a, b) => a.localeCompare(b));
     element('nameOptions').replaceChildren(...names.map(name => new Option(name, name)));
+    element('otherType').hidden = !filters.types.includes('Other') && !copies.some(copy => typeGroup(copy) === 'Other');
   }
 
   // Build a test for the name filter. A full name matches only that person;
@@ -207,7 +213,8 @@
       return matchesName(copy.name)
         && (!from || day >= from)
         && (!to || day <= to)
-        && (!filters.currency || copy.currency === filters.currency);
+        && (!filters.currency || copy.currency === filters.currency)
+        && (!filters.types.length || filters.types.includes(typeGroup(copy)));
     });
     page = Math.min(Math.max(showPage, 1), pageCount());
     renderFilters();
@@ -221,7 +228,7 @@
   }
 
   function hasFilters() {
-    return Boolean(filters.name.trim() || filters.currency || filters.period !== 'all');
+    return Boolean(filters.name.trim() || filters.currency || filters.types.length || filters.period !== 'all');
   }
 
   /* ---------- Drawing ---------- */
@@ -269,7 +276,7 @@
   function renderTypes() {
     const counts = new Map(TYPE_ORDER.map(type => [type, 0]));
     for (const copy of matching) {
-      const type = counts.has(copy.type) ? copy.type : 'Other';
+      const type = typeGroup(copy);
       counts.set(type, (counts.get(type) || 0) + 1);
     }
     const segments = [];
@@ -316,7 +323,7 @@
       row.append(cell);
     };
     const type = make('span', 'qc-type', copy.type);
-    type.dataset.type = TYPE_ORDER.includes(copy.type) ? copy.type : 'Other';
+    type.dataset.type = typeGroup(copy);
     addCell('Name', make('span', 'qc-name', copy.name));
     addCell('Date & time', ...makeDate(copy));
     addCell('Type', type);
@@ -444,13 +451,17 @@
     const button = event.target.closest('button');
     if (button) setFilters({currency: button.dataset.currency});
   };
+  // Any number of types can be ticked; none ticked means every type.
+  element('typeChecks').onchange = () => {
+    setFilters({types: [...element('typeChecks').querySelectorAll('input:checked')].map(input => input.value)});
+  };
   element('filterName').oninput = event => setFilters({name: event.target.value});
   element('dateFrom').onchange = event => setFilters({from: event.target.value});
   element('dateTo').onchange = event => setFilters({to: event.target.value});
   element('reportFilters').onsubmit = event => event.preventDefault();
   element('clearFilters').onclick = () => {
     element('reportFilters').reset();
-    setFilters({name: '', period: 'all', from: '', to: '', currency: ''});
+    setFilters({name: '', period: 'all', from: '', to: '', currency: '', types: []});
     element('filterName').focus();
   };
   element('refreshReport').onclick = load;

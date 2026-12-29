@@ -64,6 +64,15 @@
             <button type="button" data-currency="USD" aria-pressed="false">$ USD</button>
           </div>
         </fieldset>
+        <fieldset class="qc-field">
+          <legend>Type</legend>
+          <div id="typeChecks" class="qc-checks">
+            <label data-type="WhatsApp"><input type="checkbox" value="WhatsApp">WhatsApp</label>
+            <label data-type="Email"><input type="checkbox" value="Email">Email</label>
+            <label data-type="Table"><input type="checkbox" value="Table">Table</label>
+            <label id="otherType" data-type="Other" hidden><input type="checkbox" value="Other">Other</label>
+          </div>
+        </fieldset>
         <div id="customDates" class="qc-custom" hidden>
           <div class="qc-field"><label for="dateFrom">From</label><input id="dateFrom" type="date"></div>
           <div class="qc-field"><label for="dateTo">To</label><input id="dateTo" type="date"></div>

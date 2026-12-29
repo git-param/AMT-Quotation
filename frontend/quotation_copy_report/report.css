@@ -64,6 +64,12 @@ body:has(.qc-page){background:#f4f6fa}
 .qc-page .qc-segments button{min-height:calc(var(--control) - 6px);margin:0;padding:0 14px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .15s,color .15s}
 .qc-page .qc-segments button:hover{background:#ffffffa6}
 .qc-page .qc-segments button[aria-pressed="true"]{background:var(--accent);color:#fff}
+.qc-checks{display:flex;flex-wrap:wrap;gap:8px}
+.qc-page .qc-checks label{display:inline-flex;align-items:center;gap:9px;min-height:var(--control);margin:0;padding:0 14px 0 12px;border:1px solid var(--line-strong);border-radius:9px;background:#fff;color:var(--text);font-size:14px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s}
+.qc-page .qc-checks label:hover{border-color:#94a3b8;background:var(--wash)}
+.qc-page .qc-checks label:has(:checked){border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+.qc-checks label::after{content:"";width:9px;height:9px;border-radius:3px;background:var(--type)}
+.qc-page .qc-checks input{flex:none;width:17px;height:17px;padding:0;accent-color:var(--accent);cursor:pointer}
 .qc-custom{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;flex-basis:100%}
 .qc-custom .qc-field{width:180px}
 .qc-date-error{margin:0;padding:0 0 10px;font-weight:600;color:#9f1239}

@@ -1,14 +1,16 @@
 """Filterable, permission-controlled view over durable audit and activity logs."""
-from datetime import date
 
-from flask import Blueprint, jsonify, request, send_file
+from datetime import date
+import json
+
+from flask import Blueprint, Response, jsonify, request, send_file
 
 from backend.common.auth import get_current_user, permission_required
 from backend.config import FRONTEND_DIR
 from backend.database import get_db
-from backend.security.audit import record_action
+from backend.quotation_copy_report.excel_export import XLSX_MIME_TYPE, build_quotation_copies_excel
 from backend.quotation_copy_report.formatting import describe_copy_type
-import json
+from backend.security.audit import record_action
 
 bp = Blueprint('audit', __name__)
 
@@ -42,6 +44,19 @@ def audit_rows():
 @permission_required('quotation_copies.view')
 def quotation_copy_rows():
     return _audit_rows()
+
+
+@bp.route('/api/quotation-copies/export', methods=['POST'])
+@permission_required('quotation_copies.view')
+def export_quotation_copies():
+    """Return the rows shown on the Quotation Copies page as an Excel file."""
+    payload = request.get_json(silent=True)
+    rows = payload.get('rows') if isinstance(payload, dict) else None
+    try:
+        content = build_quotation_copies_excel(rows)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return Response(content, mimetype=XLSX_MIME_TYPE)
 
 
 def _audit_rows():
