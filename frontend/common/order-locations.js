@@ -35,17 +35,36 @@
   const gstLine = /^\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:\s*(.*)$/i;
   const contactLine = /^\s*(?:GST(?:IN|\s*(?:No\.?|Number))?|Tel(?:\/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:/i;
   function addressOnly(value, country = '') {
-    return value.split('\n').filter((line,index)=>!index||(
+    return value.split('\n').filter((line,index)=>!(index===0&&(
+      /^\s*Country\s*:/i.test(line)||(country&&line.trim().toUpperCase()===country.trim().toUpperCase())
+    ))&&(!index||(
       !/^\s*(?:Country|GST(?:IN|\s*(?:No\.?|Number))?|Tel(?:\/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:/i.test(line)
       && !countries.has(line.trim().toUpperCase())
       && !(country && line.trim().toUpperCase()===country.trim().toUpperCase())
-    )).join('\n').trimEnd();
+    ))).join('\n').trimEnd();
   }
   function partyParts(value, country = '') {
     const lines = value.split('\n');
-    const boundary = lines.findIndex((line, index) => index > 0 && (
+    const firstIsCountry=lines.length>0&&(
+      /^\s*Country\s*:/i.test(lines[0])||
+      (country&&lines[0].trim().toUpperCase()===country.trim().toUpperCase())
+    );
+    if(firstIsCountry){
+      const first=lines[0].trim();
+      const countryLine=/^\s*Country\s*:/i.test(first)?first:'Country: '+first;
+      const address=[],contacts=[];
+      for(const line of lines.slice(1)){
+        if(!line.trim()||/^\s*Country\s*:/i.test(line)||countries.has(line.trim().toUpperCase()))continue;
+        if(contactLine.test(line))contacts.push(line);else address.push(line);
+      }
+      return [address.join('\n').trimEnd(),[countryLine,...contacts].join('\n').trim()];
+    }
+    const boundary = lines.findIndex((line, index) => (index === 0 && (
+      /^\s*Country\s*:/i.test(line) || contactLine.test(line) ||
+      (country && line.trim().toUpperCase() === country.trim().toUpperCase())
+    )) || (index > 0 && (
       !line.trim() || /^\s*Country\s*:/i.test(line) || contactLine.test(line) ||
-      countries.has(line.trim().toUpperCase()) || (country && line.trim().toUpperCase() === country.trim().toUpperCase())));
+      countries.has(line.trim().toUpperCase()) || (country && line.trim().toUpperCase() === country.trim().toUpperCase()))));
     return boundary < 0 ? [value, ''] : [lines.slice(0, boundary).join('\n').trimEnd(), lines.slice(boundary).join('\n').trimStart()];
   }
   function joinParty(primary, secondary) {
@@ -57,7 +76,8 @@
     const known = new Set([...countries, ...previous.filter(Boolean).map(item => item.trim().toUpperCase())]);
     const result = []; let inserted = false;
     value.split('\n').forEach((line, index) => {
-      if (index && (/^\s*Country\s*:/i.test(line) || known.has(line.trim().toUpperCase()))) {
+      if(index===0&&(/^\s*Country\s*:/i.test(line)||line.trim().toUpperCase()===country)){result.push('Country: '+country);inserted=true;}
+      else if (index && (/^\s*Country\s*:/i.test(line) || known.has(line.trim().toUpperCase()))) {
         if (!inserted) { result.push(country); inserted = true; }
       } else result.push(line);
     });
@@ -95,5 +115,5 @@
   }).catch(() => {});
   const ready = Promise.all([countriesReady, callingReady]);
   window.orderLocations = {countryBlock, phoneBlock, phoneBlockForCountry, gstNumber, withGst, partyParts, joinParty, addressOnly,
-    isCountry:value=>countries.has(String(value||'').trim().toUpperCase()), ready};
+    isCountry:value=>countries.has(String(value||'').trim().toUpperCase()), countryCode:value=>callingCodes[String(value||'').trim().toUpperCase()]||'', ready};
 })();

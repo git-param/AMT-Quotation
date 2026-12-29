@@ -44,7 +44,7 @@ window.addEventListener('message',event=>{
 });
 function updateComposer(){
   for(const prefix of ['buyer','notify']){
-    el(prefix+'Summary').textContent=el(prefix+'_text').value.trim()||'No address added yet';
+    el(prefix+'Summary').textContent=el(prefix+'_same').checked?'Same as consignee':el(prefix+'_text').value.trim()||'No address added yet';
   }
 }
 function openPartyEditor(prefix,open){
@@ -253,6 +253,68 @@ function formatPartyBlock(party={},address={}){
   if(party.gst_number)lines.push('GST: '+party.gst_number);
   return lines.join('\n');
 }
+function addConsigneePhone(code='',number=''){
+  const row=document.createElement('div');row.className='consignee-phone-row';
+  const codeLabel=document.createElement('label');codeLabel.textContent='Country code';
+  const codeInput=document.createElement('input');codeInput.type='text';codeInput.maxLength=5;codeInput.placeholder='+31';codeInput.value=code;codeLabel.append(codeInput);
+  const numberLabel=document.createElement('label');numberLabel.textContent='Phone number';
+  const numberInput=document.createElement('input');numberInput.type='tel';numberInput.placeholder='6 1234 5678';numberInput.value=number;numberLabel.append(numberInput);
+  const remove=document.createElement('button');remove.type='button';remove.className='btn-sm';remove.textContent='Remove';remove.setAttribute('aria-label','Remove consignee phone number');
+  remove.onclick=()=>{row.remove();syncConsigneeText();};
+  el('consigneePhones').append(row);row.append(codeLabel,numberLabel,remove);
+  for(const input of [codeInput,numberInput])input.oninput=syncConsigneeText;
+}
+function setConsigneeContacts(value,extraPhones=[]){
+  const lines=value.split('\n');
+  const emails=lines.filter(line=>/^\s*E-?mail\s*:/i.test(line)).flatMap(line=>line.replace(/^\s*E-?mail\s*:\s*/i,'').split(/[\n,]+/));
+  const phones=[...lines.filter(line=>/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone)\s*:/i.test(line)).flatMap(line=>line.replace(/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone)\s*:\s*/i,'').split(',')),...extraPhones];
+  const uniquePhones=[...new Map(phones.map(value=>value.trim()).filter(Boolean).map(value=>{
+    const match=value.match(/^(\+[0-9]{1,3})\s*(.*)$/);
+    const key=match?match[1].replace(/\D/g,'')+'|'+match[2].replace(/\D/g,''):value.replace(/\D/g,'');
+    return [key,value];
+  })).values()];
+  el('consigneeEmails').value=emails.map(item=>item.trim()).filter(Boolean).join('\n');
+  el('consigneePhones').replaceChildren();
+  for(const raw of uniquePhones){const number=raw.trim(),match=number.match(/^(\+[0-9]{1,3})\s*(.*)$/);addConsigneePhone(match?.[1]||window.orderLocations.countryCode(el('destination').value),match?match[2]:number);}
+  if(!uniquePhones.length)addConsigneePhone(window.orderLocations.countryCode(el('destination').value),'');
+}
+function syncConsigneeText(){
+  const india=el('destination').value.trim().toUpperCase()==='INDIA';
+  const details=[
+    el('consigneeCountry').value.trim()?`Country: ${el('consigneeCountry').value.trim()}`:'',
+    india&&el('consigneeGst').value.trim()?`GST No.: ${el('consigneeGst').value.trim()}`:'',
+    el('consigneePic').value.trim()?`PIC: ${el('consigneePic').value.trim()}`:'',
+  ].filter(Boolean).join('\n');
+  el('consignee_details').value=details;
+  const lines=window.orderLocations.joinParty(el('consignee_primary').value,details).split('\n').filter(line=>!/^[\s]*(?:Tel(?:\/Phone)?|Telephone|Phone|E-?mail)\s*:/i.test(line));
+  const phones=[...el('consigneePhones').querySelectorAll('.consignee-phone-row')].map(row=>{
+    const fields=row.querySelectorAll('input');return [fields[0].value.trim(),fields[1].value.trim()].filter(Boolean).join(' ');
+  }).filter(Boolean);
+  const emails=el('consigneeEmails').value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
+  if(phones.length)lines.push('Tel/Phone: '+phones.join(', '));
+  if(emails.length)lines.push('Email: '+emails.join(', '));
+  el('consignee_text').value=lines.join('\n');el('consignee_text').oninput();
+}
+function consigneeContactData(){
+  return {
+    consignee_address:el('consignee_primary').value.trim(),
+    consignee_emails:el('consigneeEmails').value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean),
+    consignee_phones:[...el('consigneePhones').querySelectorAll('.consignee-phone-row')].map(row=>{
+      const fields=row.querySelectorAll('input');return [fields[0].value.trim(),fields[1].value.trim()].filter(Boolean).join(' ');
+    }).filter(Boolean),
+    consignee_gst_number:el('consigneeGst').value.trim(),
+    consignee_pic:el('consigneePic').value.trim(),
+  };
+}
+el('addConsigneePhone').onclick=()=>addConsigneePhone();
+el('consigneeEmails').oninput=syncConsigneeText;
+el('consigneeCountry').oninput=()=>{
+  const country=el('consigneeCountry').value.trim().toUpperCase();
+  el('consigneeCountry').value=country;el('destination').value=country;
+  setIndiaCurrency();el('dispatch_method').value=country==='INDIA'?'local courier':'DHL/Fedex/Aramex';
+  syncConsigneeText();
+};
+el('consigneePic').oninput=syncConsigneeText;
 function showPartyFields(prefix){
   if(prefix!=='consignee'){
     if(prefix==='buyer'){
@@ -267,7 +329,21 @@ function showPartyFields(prefix){
     return;
   }
   const [primary,secondary]=window.orderLocations.partyParts(el(prefix+'_text').value,el('destination').value);
-  el(prefix+'_primary').value=primary;el(prefix+'_details').value=secondary;
+  const phoneLines=primary.split('\n').filter(line=>/^\s*\+?[0-9][0-9 ()-]{6,}\s*$/.test(line));
+  let addressLines=primary.split('\n').filter(line=>!/^\s*\+?[0-9][0-9 ()-]{6,}\s*$/.test(line));
+  if(prefix==='consignee'){
+    el('consigneeGst').value=window.orderLocations.gstNumber(el('consignee_text').value)||
+      (el('destination').value.trim().toUpperCase()==='INDIA'?window.orderLocations.gstNumber(el('buyer_text').value):'');
+    el(prefix+'_details').value=secondary.split('\n').filter(line=>!/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone|E-?mail)\s*:/i.test(line)).join('\n');
+    const country=secondary.split('\n').map(line=>line.match(/^\s*Country\s*:\s*(.*)$/i)).find(Boolean)?.[1]?.trim()||secondary.split('\n').map(line=>line.trim()).find(line=>window.orderLocations.isCountry(line))||el('destination').value;
+    const pic=secondary.split('\n').map(line=>line.match(/^\s*PIC\s*:\s*(.*)$/i)).find(Boolean)?.[1]?.trim()||'';
+    const extraAddress=secondary.split('\n').filter(line=>line.trim()&&!/^\s*(?:Country\s*:|GST(?:IN|\s*(?:No\.?|Number))?\s*:|Tel(?:\/Phone)?\s*:|Telephone\s*:|Phone\s*:|PIC\s*:|E-?mail\s*:)/i.test(line)&&!window.orderLocations.isCountry(line.trim()));
+    addressLines=[...addressLines,...extraAddress];
+    el('consignee_primary').value=addressLines.join('\n');
+    el('consigneeCountry').value=country;el('consigneePic').value=pic;
+    setConsigneeContacts(secondary,phoneLines);
+    syncConsigneeText();
+  }else{el(prefix+'_primary').value=addressLines.join('\n');el(prefix+'_details').value=secondary;}
 }
 function buyerCountryFromText(value){
   const lines=value.split('\n');
@@ -289,7 +365,8 @@ el('buyerCountry').onchange=()=>{
 function syncConsignee(){for(const prefix of ['buyer','notify'])if(el(prefix+'_same').checked){el(prefix+'_text').value=window.orderLocations.addressOnly(el('consignee_text').value,el('destination').value);showPartyFields(prefix);}updateComposer();}
 for(const prefix of ['consignee','buyer','notify']){
   const changed=()=>{
-    el(prefix+'_text').value=prefix==='consignee'?window.orderLocations.joinParty(el(prefix+'_primary').value,el(prefix+'_details').value):el(prefix+'_primary').value;
+    if(prefix==='consignee'){syncConsigneeText();return;}
+    el(prefix+'_text').value=el(prefix+'_primary').value;
     if(prefix==='buyer'){
       const country=el('buyerCountry').value.trim()||(el('destination').value.trim().toUpperCase()==='INDIA'?'INDIA':'');
       if(country)el(prefix+'_text').value=window.orderLocations.countryBlock(el(prefix+'_text').value,country);
@@ -302,18 +379,26 @@ for(const prefix of ['consignee','buyer','notify']){
 }
 function refreshConsigneeGst(){
   const india=el('destination').value.trim().toUpperCase()==='INDIA';
-  el('consigneeGstField').hidden=!india||!el('buyer_same').checked;
-  el('buyerGstField').hidden=!india||el('buyer_same').checked;
-  el('consigneeGst').value=window.orderLocations.gstNumber(el('consignee_text').value)||(el('buyer_same').checked?'*required':'');
-  el('buyerGst').value=window.orderLocations.gstNumber(el('buyer_text').value)||(el('buyer_same').checked?'':'*required');
+  el('consigneeGstField').hidden=!india;
+  el('buyerGstField').hidden=true;
+  el('consigneeGst').value=window.orderLocations.gstNumber(el('consignee_text').value)||
+    (india?window.orderLocations.gstNumber(el('buyer_text').value):'');
+  el('buyerGst').value='';
 }
 function setIndiaCurrency(){const india=el('destination').value.trim().toUpperCase()==='INDIA';if(india&&el('currency').value!=='INR'){el('currency').value='INR';initialDrafts.currencyChanged();}if(india&&!buyerCountryFromText(el('buyer_text').value)){el('buyerCountry').value='INDIA';}refreshConsigneeGst();}
-el('destination').oninput=()=>{setIndiaCurrency();el('dispatch_method').value=el('destination').value.trim().toUpperCase()==='INDIA'?'Local courier':'DHL/Fedex/Aramex';};
+el('destination').oninput=()=>{
+  const country=el('destination').value.trim().toUpperCase();el('consigneeCountry').value=country;
+  setIndiaCurrency();el('dispatch_method').value=country==='INDIA'?'Local courier':'DHL/Fedex/Aramex';
+  syncConsigneeText();
+};
 el('destination').onchange=()=>{
   el('destination').value=el('destination').value.trim().toUpperCase();setIndiaCurrency();
   el('dispatch_method').value=el('destination').value==='INDIA'?'local courier':'DHL/Fedex/Aramex';
   el('consignee_text').value=window.orderLocations.countryBlock(el('consignee_text').value,el('destination').value);
   showPartyFields('consignee');
+  const primaryPhone=el('consigneePhones').querySelector('.consignee-phone-row input');
+  if(primaryPhone)primaryPhone.value=window.orderLocations.countryCode(el('destination').value);
+  syncConsigneeText();
   syncConsignee();refreshConsigneeGst();
 };
 el('consigneeGst').oninput=()=>{
@@ -399,12 +484,58 @@ async function prepareClient(clientId,delivery=null,version=formVersion) {
   const result=await api(`/api/leads/${clientId}`);if(version!==formVersion)return false;
   clientData=result;const client=result.lead;
   const saved=clientAddress(client);
+  if(!delivery)el('destination').value=saved.country||'';
   const contact=client.contact_persons?.[0]||{};
   const base={name:client.company||client.name,email:client.email||client.emails?.[0]||contact.email,
-    phone:client.phone||client.phones?.[0]||contact.phone,pic:contact.name};
+    phone:(client.phone_country_code&&client.phone_number?[client.phone_country_code,client.phone_number].join(' '):client.phone)||client.phones?.[0]||contact.phone,pic:contact.name};
   const defaults=formatPartyBlock(base,saved);
   let consignee=delivery?.consignee_text??(delivery?.consignee?.name?
     formatPartyBlock(delivery.consignee,delivery.shipping_address):defaults);
+  if(delivery&&typeof delivery.consignee_address==='string'){
+    const [,secondary]=window.orderLocations.partyParts(consignee,el('destination').value);
+    consignee=window.orderLocations.joinParty(delivery.consignee_address,secondary);
+  }
+  const [currentPrimary,currentSecondary]=window.orderLocations.partyParts(consignee,el('destination').value);
+  const currentAddressLines=currentPrimary.split('\n').map(line=>line.trim()).filter(Boolean);
+  if(currentAddressLines.length<=1){
+    const savedShipping=delivery?.shipping_address||{};
+    const fallbackAddress=addressFields.filter(key=>key!=='country').map(key=>
+      savedShipping[key]||saved[key]||'').filter(Boolean);
+    const name=currentAddressLines[0]||delivery?.consignee?.name||client.company||client.name||'';
+    if(name||fallbackAddress.length){
+      const fallbackPrimary=[name,...fallbackAddress].filter(Boolean).join('\n');
+      consignee=window.orderLocations.joinParty(fallbackPrimary,currentSecondary);
+    }
+  }
+  const emails=[client.email,...(client.emails||[]),...(client.contact_persons||[]).map(person=>person.email)].map(value=>String(value||'').trim()).filter(Boolean);
+  const primaryCode=client.phone_country_code||'';
+  const phones=[primaryCode&&client.phone_number?primaryCode+' '+client.phone_number:client.phone,
+    ...(client.phones||[]).map(value=>primaryCode&&!/^\s*\+/.test(value)?primaryCode+' '+value:value),
+    ...(client.contact_persons||[]).map(person=>person.phone)].map(value=>String(value||'').trim()).filter(Boolean);
+  const unique=(values,key)=>[...new Map(values.map(value=>[key(value),value])).values()];
+  const uniqueEmails=unique(emails,value=>value.toLowerCase());
+  const uniquePhones=unique(phones,value=>value.replace(/\D/g,''));
+  const hasPhone=/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone)\s*:/im.test(consignee);
+  const hasEmail=/^\s*E-?mail\s*:/im.test(consignee);
+  if(!delivery||(!hasPhone&&uniquePhones.length)||(!hasEmail&&uniqueEmails.length)){
+    const lines=consignee.split('\n').filter(line=>{
+      if(!delivery)return !/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone|E-?mail)\s*:/i.test(line);
+      if(!hasPhone)return !/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone)\s*:/i.test(line);
+      if(!hasEmail)return !/^\s*E-?mail\s*:/i.test(line);
+      return true;
+    });
+    if((!delivery||!hasPhone)&&uniquePhones.length)lines.push('Tel/Phone: '+uniquePhones.join(', '));
+    if((!delivery||!hasEmail)&&uniqueEmails.length)lines.push('Email: '+uniqueEmails.join(', '));
+    consignee=lines.join('\n');
+  }
+  if(delivery&&(Array.isArray(delivery.consignee_emails)||Array.isArray(delivery.consignee_phones))){
+    const lines=consignee.split('\n').filter(line=>!/^[\s]*(?:Tel(?:\/Phone)?|Telephone|Phone|E-?mail|GST(?:IN|\s*(?:No\.?|Number))?|PIC)\s*:/i.test(line));
+    if(delivery.consignee_gst_number)lines.push('GST No.: '+delivery.consignee_gst_number);
+    if(delivery.consignee_pic)lines.push('PIC: '+delivery.consignee_pic);
+    if(delivery.consignee_phones?.length)lines.push('Tel/Phone: '+delivery.consignee_phones.join(', '));
+    if(delivery.consignee_emails?.length)lines.push('Email: '+delivery.consignee_emails.join(', '));
+    consignee=lines.join('\n');
+  }
   consignee=window.orderLocations.phoneBlock(consignee,delivery?el('destination').value:saved.country||'');
   el('consignee_text').value=window.orderLocations.withGst(consignee,window.orderLocations.gstNumber(consignee));
   for(const [prefix,key,party,address]of [
@@ -413,10 +544,19 @@ async function prepareClient(clientId,delivery=null,version=formVersion) {
   ]){
     let value=delivery?.[key]??(party?.name?formatPartyBlock(party,address):window.orderLocations.addressOnly(consignee,el('destination').value));
     if(value===consignee)value=window.orderLocations.addressOnly(value);
-    el(prefix+'_text').value=value;el(prefix+'_same').checked=prefix==='buyer'&&delivery?.buyer_is_separate===true?false:value===window.orderLocations.addressOnly(consignee,el('destination').value);
+    el(prefix+'_text').value=value;el(prefix+'_same').checked=prefix==='buyer'&&delivery?.buyer_is_separate===true?false:prefix==='buyer'&&delivery?.buyer_is_separate===false?true:prefix==='notify'&&delivery?.notify_is_same===true?true:prefix==='notify'&&delivery?.notify_is_same===false?false:value===window.orderLocations.addressOnly(consignee,el('destination').value);
   }
   for(const prefix of ['consignee','buyer','notify'])showPartyFields(prefix);
-  if(!delivery){el('destination').value=saved.country||'';el('dispatch_method').value=el('destination').value.trim().toUpperCase()==='INDIA'?'local courier':'DHL/Fedex/Aramex';}
+  if(!delivery){
+    el('buyer_same').checked=true;el('notify_same').checked=true;
+    el('buyer_text').value=window.orderLocations.addressOnly(el('consignee_text').value,el('destination').value);
+    el('notify_text').value=window.orderLocations.addressOnly(el('consignee_text').value,el('destination').value);
+    showPartyFields('buyer');showPartyFields('notify');
+    el('dispatch_method').value=el('destination').value.trim().toUpperCase()==='INDIA'?'local courier':'DHL/Fedex/Aramex';
+    const primaryPhone=el('consigneePhones').querySelector('.consignee-phone-row input');
+    if(primaryPhone)primaryPhone.value=window.orderLocations.countryCode(el('destination').value);
+    syncConsigneeText();
+  }
   setIndiaCurrency();refreshConsigneeGst();
   return true;
 }
@@ -455,16 +595,18 @@ el('orderForm').onsubmit=async event=>{
   try {
     if(!clientData)throw new Error('Choose a client before saving.');
     el('destination').value=el('destination').value.trim().toUpperCase();setIndiaCurrency();
+    el('consigneeCountry').value=el('destination').value;
+    syncConsigneeText();
     el('consignee_text').value=window.orderLocations.countryBlock(el('consignee_text').value,el('destination').value);
-    if(el('destination').value==='INDIA'&&!el('buyer_same').checked){
-      const gst=el('buyerGst').value||window.orderLocations.gstNumber(el('consignee_text').value);
-      el('buyer_text').value=window.orderLocations.countryBlock(window.orderLocations.withGst(el('buyer_text').value,gst),el('buyerCountry').value||'INDIA');
-      el('consignee_text').value=window.orderLocations.withGst(el('consignee_text').value,'');
+    if(el('destination').value==='INDIA'){
+      const gst=el('consigneeGst').value.trim()||window.orderLocations.gstNumber(el('buyer_text').value);
+      el('consignee_text').value=window.orderLocations.withGst(el('consignee_text').value,gst);
+      el('buyer_text').value=window.orderLocations.withGst(el('buyer_text').value,'');
     }else el('consignee_text').value=window.orderLocations.withGst(el('consignee_text').value,window.orderLocations.gstNumber(el('consignee_text').value));
     syncConsignee();
     const data=Object.fromEntries(headerFields.map(key=>[key,el(key).value]));
     data.delivery={consignee_text:el('consignee_text').value,buyer_text:el('buyer_text').value,buyer_is_separate:!el('buyer_same').checked,
-      notify_text:el('notify_text').value};
+      notify_text:el('notify_text').value,notify_is_same:el('notify_same').checked,...consigneeContactData()};
     if(editing===null){data.client_id=Number(clientScope);data.lines=el('initialDrafts').hidden?[]:initialDrafts.values();}
     const result=await api(editing===null?'/api/orders':`/api/orders/${editing}`,json(editing===null?'POST':'PUT',data));
     el('editor').hidden=true;await load();await showDetails(result.order.id);message('PI saved.');

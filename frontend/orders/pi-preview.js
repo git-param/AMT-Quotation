@@ -33,7 +33,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           if(item.path==='amount_in_words'&&(state.document.amount_in_words||inputs.find(entry=>entry.input===item.input)?.modified))continue;
           const value=item.path.split('.').reduce((target,key)=>target[key],result.totals);
           if(item.input){item.input.value=value;if(item.input.tagName==='TEXTAREA')fitText(item.input);}
-          else item.node.textContent=item.accounting?Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):(item.amount?({USD:'$ ',INR:'\u20b9 ',AED:'AED ',GBP:'\u00a3 ',EUR:'\u20ac '})[state.document.currency]:'')+value;
+          else item.node.textContent=item.accounting?Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):(item.amount?({USD:'$ ',INR:'\u20b9 ',AED:'AED ',GBP:'\u00a3 ',EUR:'\u20ac ',SGD:'S$ '})[state.document.currency]:'')+value;
         }
         status.textContent='Totals updated in '+state.document.currency+'. Use Update preview to save your changes.';
       }catch(error){if(version===calculationVersion)status.textContent=error.message;}
@@ -297,7 +297,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   }
   function renderGrid() {
     const doc = state.document;
-    const symbol = ({USD:'$',INR:'\u20b9',AED:'AED',GBP:'\u00a3',EUR:'\u20ac'})[doc.currency];
+    const symbol = ({USD:'$',INR:'\u20b9',AED:'AED',GBP:'\u00a3',EUR:'\u20ac',SGD:'S$'})[doc.currency];
     const headerBox = node("div", undefined, "pi-header-box");
     const branding = node("div", undefined, "pi-branding");
     image(branding, "header.png");headerBox.append(branding);paper.append(headerBox);

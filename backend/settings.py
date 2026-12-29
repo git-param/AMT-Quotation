@@ -66,8 +66,8 @@ def read_currency_rates():
 @permission_required('users.manage')
 def save_currency_rates():
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {'rates'} or not isinstance(data['rates'], dict) or set(data['rates']) - {'INR','AED','GBP','EUR'}:
-        return jsonify(error='Provide INR, AED, GBP and EUR rates per 1 USD.'), 400
+    if not isinstance(data, dict) or set(data) != {'rates'} or not isinstance(data['rates'], dict) or set(data['rates']) - {'INR','AED','GBP','EUR','SGD'}:
+        return jsonify(error='Provide INR, AED, GBP, EUR and SGD rates per 1 USD.'), 400
     rates = {}
     for code, value in data['rates'].items():
         if not isinstance(value, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,6})?', value) or not 0 < Decimal(value) <= 1000000:

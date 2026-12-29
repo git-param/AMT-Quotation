@@ -1579,6 +1579,46 @@ body.embedded #detail {
 #orderForm .consignee-editor > div:last-child {
   grid-column: 1/-1;
 }
+#orderForm .consignee-contact-section {
+  grid-column: 1/-1;
+  border-top: 1px solid #d5e0e8;
+  padding-top: 10px;
+}
+#orderForm .consignee-contact-section h4 {
+  margin: 0 0 9px;
+  color: #334460;
+  font-size: 12px;
+}
+#orderForm .consignee-contact-section textarea {
+  min-height: 58px;
+}
+#orderForm .consignee-contact-label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 12px;
+  color: #53627a;
+}
+#orderForm .consignee-phone-row {
+  display: grid;
+  grid-template-columns: minmax(90px, .7fr) minmax(150px, 1.3fr) auto;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: end;
+}
+#orderForm .consignee-phone-row input {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  box-sizing: border-box;
+  margin-top: 5px;
+  padding: 8px 10px;
+  border: 1px solid #bfcddd;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--order-ink);
+  font: inherit;
+  font-size: 12px;
+}
 #orderForm #buyerCountryField { padding-bottom: 10px; border-bottom: 1px solid #d8e1ed; }
 #orderForm #buyerCountryField input {
   width: 100%;

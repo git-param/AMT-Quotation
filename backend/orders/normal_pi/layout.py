@@ -69,7 +69,7 @@ def layout(doc):
         buyer_country=''
         if path in ('delivery.buyer_text','delivery.notify_text'):
             normalize=lambda text:'\n'.join(line.strip() for line in text.splitlines() if line.strip())
-            consignee=normalize(address_only(doc['delivery']['consignee_text']))
+            consignee=normalize(address_only(doc['delivery']['consignee_text'],doc.get('order',{}).get('destination','')))
             separate=doc.get('delivery',{}).get('buyer_is_separate') if path=='delivery.buyer_text' else False
             if not separate and ((consignee and normalize(value)==consignee) or value.strip()=='(Same as consignee)'):
                 value='(Same as consignee)'
@@ -83,13 +83,14 @@ def layout(doc):
             if buyer_country:
                 value=re.sub(r'^\s*Country\s*:\s*.*(?:\n|$)','',value,flags=re.I|re.M).strip()
                 lines=value.splitlines()
-                if not any(line.strip().casefold()==buyer_country.strip().casefold() for line in lines[1:]):
+                if not any(line.strip().casefold()==buyer_country.strip().casefold() for line in lines):
                     contact=next((i for i,line in enumerate(lines) if i and re.match(
                         r'^\s*(?:Tel(?:/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:',line,re.I)),len(lines))
                     lines.insert(contact,buyer_country.strip())
                 value='\n'.join(lines)
-        primary,secondary=party_parts(value)
+        primary,secondary=party_parts(value,doc.get('order',{}).get('destination',''))
         display='\n\n'.join(part for part in (primary,secondary) if part)
+        display=re.sub(r'^\s*Country\s*:\s*','',display,flags=re.I|re.M)
         return c(col,span,display,field=path,value=value,
                  multiline=True,party=True,**({'buyer_country':buyer_country} if path=='delivery.buyer_text' else {}),**extra)
     order,total=doc['order'],doc['totals']
@@ -135,11 +136,12 @@ def layout(doc):
          party_cell(5,6,doc['delivery']['buyer_text'],'delivery.buyer_text')],
         [c(0,5,'',placeholder=True),c(5,6,'Notify Details','bold',line_top=True)],
         [c(0,5,'',placeholder=True),party_cell(5,6,doc['delivery']['notify_text'],'delivery.notify_text')]]
-    primary,secondary=party_parts(doc['delivery']['consignee_text'])
+    primary,secondary=party_parts(doc['delivery']['consignee_text'],doc.get('order',{}).get('destination',''))
     parties[1][0]['text']=primary
     parties[1][0]['bottom_contacts']=True
     parties[-1][0].update(text=secondary,bottom_aligned=True,
                           party=True,field='delivery.consignee_text')
+    parties[-1][0]['text']=re.sub(r'^\s*Country\s*:\s*','',parties[-1][0]['text'],flags=re.I|re.M)
     item_header=[c(start,span,label,'head') for start,span,label in
         [(0,1,'Sr. No'),(1,3,'Description'),(4,1,'HSN Code'),(5,1,'Condition'),
          (6,2,'Quantity'),(8,1,rate_heading(total['lines'])),(9,2,'Total Amount')]]

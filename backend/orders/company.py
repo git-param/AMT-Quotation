@@ -12,7 +12,7 @@ from backend.orders.company_profile import COMPANY_PI_PROFILE
 
 def get_profile(connection):
     profile = deepcopy(COMPANY_PI_PROFILE)
-    for currency in ('AED', 'GBP', 'EUR'):
+    for currency in ('AED', 'GBP', 'EUR', 'SGD'):
         for key in ('payment_terms', 'tax_rates', 'terms'):
             profile[key].setdefault(currency, profile[key]['USD'])
     return profile

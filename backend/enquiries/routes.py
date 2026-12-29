@@ -91,7 +91,7 @@ def validated(data, existing=None):
     currency = data.get('deal_currency', existing.get('deal_currency'))
     if (currency not in CURRENCIES
             and (not existing or currency is not None)):
-        raise ValueError('Choose USD, INR, AED, GBP or EUR deal currency.')
+        raise ValueError('Choose USD, INR, AED, GBP, EUR or SGD deal currency.')
     result['deal_currency'] = currency
     return result
 

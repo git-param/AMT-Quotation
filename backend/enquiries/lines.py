@@ -58,7 +58,7 @@ def validated(data, existing=None):
     )
     currency = data.get('currency', old.get('currency'))
     if currency not in CURRENCIES:
-        raise ValueError('Choose USD, INR, AED, GBP or EUR currency.')
+        raise ValueError('Choose USD, INR, AED, GBP, EUR or SGD currency.')
     values['currency'] = currency
     return values
 
@@ -421,7 +421,7 @@ def bulk_lookup():
         hsn=shared_hsn(connection)
         saved_rates = configured_rates(connection)
         factors = {'USD': Decimal('1'), 'INR': Decimal(saved_rates['INR']) if saved_rates.get('INR') else rate,
-                   **{code:Decimal(saved_rates[code]) if saved_rates.get(code) else None for code in ('AED','GBP','EUR')}}
+                   **{code:Decimal(saved_rates[code]) if saved_rates.get(code) else None for code in ('AED','GBP','EUR','SGD')}}
         for raw in skus:
             sku = raw.strip()
             row = {'sku': sku, 'description': '', 'quantity': '1', 'hsn_code':hsn,

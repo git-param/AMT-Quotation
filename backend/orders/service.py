@@ -127,7 +127,7 @@ def header(data, existing=None):
     if values['status'] not in STATUSES:
         raise ValueError('Choose a valid order status.')
     if values['currency'] not in CURRENCIES:
-        raise ValueError('Choose USD, INR, AED, GBP or EUR currency.')
+        raise ValueError('Choose USD, INR, AED, GBP, EUR or SGD currency.')
     for key in ('order_date', 'pi_date'):
         if not values[key] and key == 'pi_date':
             continue
@@ -159,14 +159,18 @@ def delivery(connection, client, data, old=None, draft=False, destination=''):
     """Copy a selected saved address or accept a private order address."""
     fields = {'billing_address', 'shipping_address', 'consignee', 'buyer',
               'notify_party', 'instructions', 'saved_address_id',
-              'saved_address_kind', 'buyer_is_separate', *TEXT_FIELDS}
+              'saved_address_kind', 'buyer_is_separate', 'notify_is_same',
+              'consignee_emails', 'consignee_phones', 'consignee_gst_number',
+              'consignee_pic', 'consignee_address', *TEXT_FIELDS}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError('Invalid delivery fields.')
     old = old or {}
     if any(key in data for key in TEXT_FIELDS) or (
             any(key in old for key in TEXT_FIELDS)
             and not set(data) - {'instructions'}):
-        if set(data) - {*TEXT_FIELDS, 'instructions', 'buyer_is_separate'}:
+        if set(data) - {*TEXT_FIELDS, 'instructions', 'buyer_is_separate',
+                        'notify_is_same', 'consignee_emails', 'consignee_phones',
+                        'consignee_gst_number', 'consignee_pic', 'consignee_address'}:
             raise ValueError('Use party text blocks or structured delivery fields, not both.')
         return text_delivery(data, old, destination, draft)
     saved_id = data.get('saved_address_id', old.get('saved_address_id'))

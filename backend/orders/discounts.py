@@ -43,7 +43,7 @@ def validate(value, lines, rates=None):
     percentages = value.get('line_percentages')
     amounts = value.get('line_amounts')
     amounts_currency = value.get('line_amounts_currency')
-    if amounts_currency is not None and (amounts is None or amounts_currency not in ('USD','INR','AED','GBP','EUR')):
+    if amounts_currency is not None and (amounts is None or amounts_currency not in ('USD','INR','AED','GBP','EUR','SGD')):
         raise ValueError('Choose a valid currency for the per-SKU discount amounts.')
     per_line = percentages if percentages is not None else amounts
     if per_line is not None:

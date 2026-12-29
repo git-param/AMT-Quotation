@@ -23,8 +23,8 @@
     }
   }
   function showRates(data) {
-    const hasRates = ['INR','AED','GBP','EUR'].every(code => data.rates?.[code]);
-    for (const code of ['INR','AED','GBP','EUR']) {
+    const hasRates = ['INR','AED','GBP','EUR','SGD'].every(code => data.rates?.[code]);
+    for (const code of ['INR','AED','GBP','EUR','SGD']) {
       const value = data.rates?.[code];
       document.getElementById('rate'+code).textContent = value ? String(value) : 'Unavailable';
       document.getElementById('rateDate'+code).textContent = data.dates?.[code]
@@ -216,7 +216,8 @@
     departmentForm.hidden = !user.permissions.includes('users.manage');
     prefixForm.hidden = !user.permissions.includes('users.manage');
     piCounterSection.hidden = !user.permissions.includes('users.manage');
-    document.getElementById('currencyRatesSection').hidden = !user.permissions.includes('users.manage');
+    document.getElementById('currencyRatesSection').hidden = false;
+    document.getElementById('currencyRatesForm').hidden = !user.permissions.includes('users.manage');
     document.getElementById('skuLookupLimitSection').hidden = !user.permissions.includes('users.manage');
     if (user.permissions.includes('users.manage')) {
       loadPiCounter().catch(error => { piCounterMessage.className = 'error'; piCounterMessage.textContent = error.message; piCounterButton.disabled = true; });
