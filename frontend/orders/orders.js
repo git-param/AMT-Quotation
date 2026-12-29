@@ -819,7 +819,7 @@ el('piForm').onsubmit=async event=>{
   if(commercialDirty()){updatePiReadiness();el('completeItemDetails').onclick();return;}
   el('piError').hidden=true;el('generatePi').disabled=true;
   try{
-    const data={currency:el('piCurrency').value};
+    const data={currency:el('piCurrency').value,resume:true};
     if(current.lines.length>4)data.bulk_description=el('bulkDescription').value;
     const base=`/api/orders/${current.order.id}/invoices/preview`;
     const result=await api(base,json('POST',data));

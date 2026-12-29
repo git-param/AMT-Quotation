@@ -11,6 +11,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   let printUrl=null;
   let calculationTimer=null,calculationVersion=0,calculated=[];
   let rateHeaders=[];
+  let savedValues=new Map();
   function updateRateHeading(){
     const units=new Set(state.document.totals.lines.map((line,index)=>{
       const value=inputs.find(item=>item.path===`lines.${index}.uom`)?.input.value||line.uom||'PCs';
@@ -47,15 +48,10 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     return n;
   };
   function valueOf(item) {
-    let value=item.primaryInput?window.orderLocations.joinParty(item.primaryInput.value,item.input.value):item.input.value;
-    if(item.path==='delivery.buyer_text'&&item.buyerCountry){
-      const country=item.buyerCountry.value.trim().toUpperCase();
-      const lines=value.split('\n').filter((line,index)=>!index||(!/^\s*Country\s*:/i.test(line)&&!window.orderLocations.isCountry(line.trim())));
-      const contact=lines.findIndex((line,index)=>index>0&&/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:/i.test(line));
-      if(country)lines.splice(contact<0?lines.length:contact,0,country);
-      value=lines.join('\n');
-    }
-    return value;
+    if(!item.primaryInput)return item.input.value;
+    const primary=item.primaryInput.value, secondary=item.input.value;
+    if(primary===item.initialPrimary&&secondary===item.initialSecondary)return item.originalText;
+    return [primary,secondary].filter(Boolean).join(item.separator);
   }
   function contactWarnings(notify=false){
     const party=inputs.find(item=>item.path==='delivery.consignee_text');
@@ -65,17 +61,17 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const details=party?.input.value||'';
     const destination=inputs.find(item=>item.path==='order.destination')?.input.value||state.document.order.destination||'';
     for(const [label,pattern] of [
-      ['GST No.',/^\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:\s*(.*)$/im],
-      ['Tel/Phone',/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone)\s*:\s*(.*)$/im],
-      ['PIC',/^\s*PIC\s*:\s*(.*)$/im],
-      ['Email',/^\s*E-?mail\s*:\s*(.*)$/im]
+      ['GST No.',/^\s*GST(?:IN|\s*(?:No\.?|Number))?[ \t]*:[ \t]*(.*)$/im],
+      ['Tel/Phone',/^\s*(?:Tel(?:\/Phone)?|Telephone|Phone)[ \t]*:[ \t]*(.*)$/im],
+      ['PIC',/^\s*PIC[ \t]*:[ \t]*(.*)$/im],
+      ['Email',/^\s*E-?mail[ \t]*:[ \t]*(.*)$/im]
     ]){
       if(label==='GST No.'&&destination.trim().toUpperCase()!=='INDIA')continue;
       const value=(label==='GST No.'?(gstParty?.input.value||''):details).match(pattern)?.[1].trim()||'';
       if(!value||value.includes('*required')||(label==='Tel/Phone'&&value.replace(/\D/g,'').length<7))missing.push(label==='GST No.'&&separateBuyer?'Buyer GST No.':label);
     }
     if(notify&&missing.length){
-      const message='Missing required details: '+missing.join(', ')+'. PDF/Excel generation can continue.';
+      const message='Optional contact details missing: '+missing.join(', ')+'. PDF/Excel generation can continue.';
       status.textContent=message;status.classList.add('error');
       window.skuFeedback?.show(message,true);
     }
@@ -149,7 +145,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
         countryWrap.append(node('span','Buyer country'));
         buyerCountry=node('input');buyerCountry.type='text';buyerCountry.setAttribute('list','orderCountries');
         buyerCountry.setAttribute('aria-label','Buyer country');
-        const explicit=value.match(/^\s*Country\s*:\s*(.*)$/im);
+        const explicit=value.match(/^\s*Country[ \t]*:[ \t]*(.*)$/im);
         buyerCountry.value=initialBuyerCountry||explicit?.[1]?.trim()||value.split('\n').slice(1).map(line=>line.trim()).find(line=>window.orderLocations.isCountry(line))||'';
         buyerCountry.dataset.previousCountry=buyerCountry.value||state.document.order.destination||'';
         countryWrap.append(buyerCountry);group.append(countryWrap);
@@ -180,7 +176,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           buyerCountry.dataset.previousCountry=country;
         };
         input.addEventListener('input',()=>{
-          const explicit=input.value.match(/^\s*Country\s*:\s*(.*)$/im);
+          const explicit=input.value.match(/^\s*Country[ \t]*:[ \t]*(.*)$/im);
           buyerCountry.value=explicit?.[1]?.trim()||input.value.split('\n').slice(1).map(line=>line.trim()).find(line=>window.orderLocations.isCountry(line))||'';
           buyerCountry.dataset.previousCountry=buyerCountry.value||state.document.order.destination||'';
         });
@@ -207,7 +203,14 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       mirror.scrollTop=input.scrollTop;
     };
     input.addEventListener('scroll',()=>{mirror.scrollTop=input.scrollTop;});
-    inputs.at(-1).primaryInput=primaryInput;
+    const entry=inputs.at(-1);
+    entry.primaryInput=primaryInput;
+    entry.initialPrimary=primaryInput.value;
+    entry.initialSecondary=input.value;
+    entry.originalText=value;
+    const boundary=value.indexOf(secondary,primary.length);
+    entry.separator=boundary>=primary.length?value.slice(primary.length,boundary):'\n';
+    if(!/^\s*$/.test(entry.separator))entry.separator='\n';
     fitText(primaryInput);fitText(input);
     return input;
   }
@@ -222,25 +225,28 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const data = {date:doc.date,prepared_phone:doc.prepared_phone||'',order:{},delivery:{},shipping_charges:doc.totals.shipping,bank_charges:doc.totals.bank_charges||'0.00',
       lines:doc.totals.lines.map(line=>Object.fromEntries(["id","sku","description","hsn_code","item_condition","uom","quantity","unit_price"].map(key=>[key,line[key]])))};
     for(const item of inputs){if(item.path.endsWith('.line_total')||(item.input.dataset.discountedRate==='true'&&item.path.endsWith('.unit_price'))||(item.path==='annexure_quantity'&&!item.modified&&!doc.annexure_quantity)||(item.path==='amount_in_words'&&!item.modified&&!doc.amount_in_words))continue;const keys=item.path.split('.');let target=data;for(const key of keys.slice(0,-1))target=target[key];target[keys.at(-1)]=valueOf(item);}
-    const consignee=inputs.find(item=>item.path==='delivery.consignee_text');
-    if(consignee){
-      const [address,details]=window.orderLocations.partyParts(valueOf(consignee),data.order.destination||doc.order.destination);
-      const fieldValue=label=>details.split('\n').map(line=>line.match(new RegExp('^\\s*(?:'+label+')\\s*:\\s*(.*)$','i'))).find(Boolean)?.[1]||'';
-      const addressLines=address.split('\n');
-      const barePhones=addressLines.filter(line=>/^\s*\+?[0-9][0-9 ()-]{6,}\s*$/.test(line));
-      data.delivery.consignee_address=addressLines.filter(line=>!/^\s*\+?[0-9][0-9 ()-]{6,}\s*$/.test(line)).join('\n').trim();
-      data.delivery.consignee_emails=fieldValue('E-?mail').replace(/\*required/gi,'').split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
-      data.delivery.consignee_phones=[...fieldValue('Tel(?:/Phone)?|Telephone|Phone').replace(/\*required/gi,'').split(/[\n,]+/),...barePhones].map(value=>value.trim()).filter(value=>value.replace(/\D/g,'').length>=7);
-      const gst=window.orderLocations.gstNumber(valueOf(consignee));
-      data.delivery.consignee_gst_number=gst.includes('*required')?'':gst;
-      const pic=fieldValue('PIC');data.delivery.consignee_pic=pic.includes('*required')?'':pic;
-    }
     if(String(data.shipping_charges).trim().toLowerCase()==='free')data.shipping_charges='0.00';
     return data;
   }
+  function changes(){
+    const full=collect(), patch={};
+    for(const item of inputs){
+      if(item.path.endsWith('.line_total')||item.input.readOnly||
+        (item.input.dataset.discountedRate==='true'&&item.path.endsWith('.unit_price')))continue;
+      const value=valueOf(item);
+      if(savedValues.get(item.path)===value)continue;
+      const [section,key]=item.path.split('.');
+      if(section==='lines'){patch.lines=full.lines;continue;}
+      if(section==='order'||section==='delivery'){
+        (patch[section]??={})[key]=value;
+      }else patch[section]=value;
+    }
+    if(String(patch.shipping_charges).toLowerCase()==='free')patch.shipping_charges='0.00';
+    return patch;
+  }
   async function save(forGeneration=false){
     const base=state.base;
-    state={...await api(base+'/'+state.preview_id+(forGeneration?'?for_generation=1':''),json('PUT',collect())),base};
+    state={...await api(base+'/'+state.preview_id+(forGeneration?'?for_generation=1':''),json('PUT',changes())),base};
     onSaved(state.document);
     render();
   }
@@ -306,6 +312,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const scroll=node('div',undefined,'pi-paper-scroll');paper=node('article',undefined,'pi-paper');scroll.append(paper);host.append(scroll);
     printFrame=node('iframe');printFrame.title='Exact PI PDF print preview';printFrame.className='pi-print-frame';printFrame.hidden=true;host.append(printFrame);
     renderGrid();
+    savedValues=new Map(inputs.map(item=>[item.path,valueOf(item)]));
     contactWarnings();
   }
   function renderGrid() {
@@ -367,7 +374,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           if (cell.editor_rows) td.rowSpan = cell.editor_rows;
           if (cell.party) {
             if(cell.bottom_contacts)td.classList.add('pi-consignee-cell');
-            partyField(td,cell.value,cell.field,cell.buyer_country||'');
+            partyField(td,cell.editor_value??cell.value,cell.field,cell.buyer_country||'');
           } else if (cell.field) {
             const amount = cell.style.includes("amount") && !cell.free;
             const input = field(td, cell.label || (amount ? symbol : cell.aria || cell.field.split(".").at(-1).replaceAll("_", " ")), cell.free ? 'Free' : cell.value, cell.field, cell.multiline, cell.free ? 'text' : cell.type || "text", cell.options || null);

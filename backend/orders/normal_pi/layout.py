@@ -67,31 +67,20 @@ def layout(doc):
         return c(col,span,label+str(value),style,path,label,value,**extra)
     def party_cell(col,span,value,path,**extra):
         buyer_country=''
+        editor_value=value
         if path in ('delivery.buyer_text','delivery.notify_text'):
-            normalize=lambda text:'\n'.join(line.strip() for line in text.splitlines() if line.strip())
-            consignee=normalize(address_only(doc['delivery']['consignee_text'],doc.get('order',{}).get('destination','')))
-            separate=doc.get('delivery',{}).get('buyer_is_separate') if path=='delivery.buyer_text' else False
-            if not separate and ((consignee and normalize(value)==consignee) or value.strip()=='(Same as consignee)'):
+            linked=doc['delivery'].get('notify_is_same')
+            separate=doc['delivery'].get('buyer_is_separate') if path=='delivery.buyer_text' else (None if linked is None else not linked)
+            if separate is None:
+                separate=value.strip() not in ('(Same as consignee)',address_only(doc['delivery']['consignee_text'],doc['order'].get('destination','')).strip())
+            if not separate:
+                editor_value='\n'.join(line for line in doc['delivery']['consignee_text'].splitlines()
+                    if not re.match(r'^\s*(?:GST(?:IN|\s*(?:No\.?|Number))?|Tel(?:/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:',line,re.I))
                 value='(Same as consignee)'
-        if path=='delivery.buyer_text' and value!='(Same as consignee)':
-            country_match=re.search(r'^\s*Country\s*:\s*(.+?)\s*$',value,re.I|re.M)
-            buyer_country=country_match[1] if country_match else next((line.strip() for line in value.splitlines()[1:]
-                if line.strip().upper() in COUNTRIES),'')
-            destination=(doc.get('order') or {}).get('destination','')
-            if buyer_country and buyer_country.strip().casefold()!=destination.strip().casefold():
-                value=re.sub(r'^\s*PIC\s*:\s*.*(?:\n|$)','',value,flags=re.I|re.M).strip()
-            if buyer_country:
-                value=re.sub(r'^\s*Country\s*:\s*.*(?:\n|$)','',value,flags=re.I|re.M).strip()
-                lines=value.splitlines()
-                if not any(line.strip().casefold()==buyer_country.strip().casefold() for line in lines):
-                    contact=next((i for i,line in enumerate(lines) if i and re.match(
-                        r'^\s*(?:Tel(?:/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:',line,re.I)),len(lines))
-                    lines.insert(contact,buyer_country.strip())
-                value='\n'.join(lines)
         primary,secondary=party_parts(value,doc.get('order',{}).get('destination',''))
         display='\n\n'.join(part for part in (primary,secondary) if part)
         display=re.sub(r'^\s*Country\s*:\s*','',display,flags=re.I|re.M)
-        return c(col,span,display,field=path,value=value,
+        return c(col,span,display,field=path,value=value,editor_value=editor_value,
                  multiline=True,party=True,**({'buyer_country':buyer_country} if path=='delivery.buyer_text' else {}),**extra)
     order,total=doc['order'],doc['totals']
     seller=list(doc['company']['seller'])

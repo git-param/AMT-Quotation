@@ -97,51 +97,14 @@ def restore_consignee_contacts(value, client):
 
 
 def required_consignee_contacts(value, country=''):
-    """Keep missing contact prompts in the editable PI text itself."""
-    india = country.strip().casefold() == 'india'
-    lines = (value if india else without_gst(value)).splitlines()
-    fields = [
-        ('Tel/Phone', re.compile(r'^\s*(?:Tel(?:/Phone)?|Telephone|Phone)\s*:\s*(.*)$', re.I)),
-        ('PIC', re.compile(r'^\s*PIC\s*:\s*(.*)$', re.I)),
-        ('Email', re.compile(r'^\s*E-?mail\s*:\s*(.*)$', re.I)),
-    ]
-    if india:
-        fields.insert(0, ('GST No.', re.compile(r'^\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:\s*(.*)$', re.I)))
-    for label, pattern in fields:
-        index = next((i for i, line in enumerate(lines) if pattern.match(line)), None)
-        original = pattern.match(lines[index])[1].strip() if index is not None else ''
-        raw = original.replace('*required', '').strip()
-        if label == 'Tel/Phone' and not raw:
-            raw = CALLING_CODES.get(country.strip().upper(), '')
-        missing = not raw or (label == 'Tel/Phone' and len(re.sub(r'\D', '', raw)) < 7)
-        display = label + ': ' + (raw + ' ' if label == 'Tel/Phone' and raw else '') + '*required' if missing else label + ': ' + raw
-        if index is not None:
-            if missing or '*required' in original: lines[index] = display
-            continue
-        if label == 'GST No.':
-            position = next((i for i, line in enumerate(lines) if re.match(
-                r'^\s*(?:Tel(?:/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:', line, re.I)), len(lines))
-        elif label == 'Tel/Phone':
-            position = next((i for i, line in enumerate(lines) if re.match(r'^\s*(?:PIC|E-?mail)\s*:', line, re.I)), len(lines))
-        elif label == 'PIC':
-            position = next((i for i, line in enumerate(lines) if re.match(r'^\s*E-?mail\s*:', line, re.I)), len(lines))
-        else:
-            position = len(lines)
-        lines.insert(position, display)
-    patterns = [re.compile(r'^\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:', re.I),
-                re.compile(r'^\s*(?:Tel(?:/Phone)?|Telephone|Phone)\s*:', re.I),
-                re.compile(r'^\s*PIC\s*:', re.I),
-                re.compile(r'^\s*E-?mail\s*:', re.I)]
-    contacts = []
-    for pattern in patterns:
-        index = next((i for i, line in enumerate(lines) if pattern.match(line)), None)
-        if index is not None:
-            contacts.append(lines[index])
-    lines = [line for line in lines if not any(pattern.match(line) for pattern in patterns)]
-    country_index = next((i for i, line in enumerate(lines) if i and (
-        re.match(r'^\s*Country\s*:', line, re.I) or line.strip().upper() in COUNTRIES)), None)
-    position = country_index + 1 if country_index is not None else len(lines)
-    lines[position:position] = contacts
+    """Remove obsolete required markers from optional contact fields."""
+    lines=[]
+    for line in value.splitlines():
+        if COPIED_CONTACT.match(line):
+            line=line.replace('*required','').rstrip()
+            if line.endswith(':') or line.endswith(':+') or re.search(r':\s*\+\d{1,3}\s*$',line):
+                continue
+        lines.append(line)
     return '\n'.join(lines)
 
 
@@ -246,12 +209,12 @@ def prepare(state, user, currency, rate, bulk_description=None):
     order['payment_terms'] = order['payment_terms'] or company['payment_terms'][currency]
     destination = state['delivery'] or {}
     consignee = destination.get('consignee_text',party_block(destination.get('consignee'),destination.get('shipping_address')))
-    if isinstance(destination.get('consignee_address'), str):
+    if 'consignee_text' not in destination and isinstance(destination.get('consignee_address'), str):
         details = [line for line in consignee.splitlines() if (
             re.match(r'^\s*(?:Country\s*:|Tel(?:/Phone)?\s*:|Telephone\s*:|Phone\s*:|E-?mail\s*:|GST(?:IN|\s*(?:No\.?|Number))?\s*:|PIC\s*:)', line, re.I)
             or line.strip().upper() in COUNTRIES)]
         consignee = '\n'.join([destination['consignee_address'], *details])
-    if any(key in destination for key in ('consignee_emails', 'consignee_phones',
+    if 'consignee_text' not in destination and any(key in destination for key in ('consignee_emails', 'consignee_phones',
                                          'consignee_gst_number', 'consignee_pic')):
         lines = [line for line in consignee.splitlines()
                  if not re.match(r'^\s*(?:Tel(?:/Phone)?|Telephone|Phone|E-?mail|GST(?:IN|\s*(?:No\.?|Number))?|PIC)\s*:', line, re.I)]
@@ -264,7 +227,8 @@ def prepare(state, user, currency, rate, bulk_description=None):
         if phones: lines.append('Tel/Phone: ' + ', '.join(phones))
         if emails: lines.append('Email: ' + ', '.join(emails))
         consignee = '\n'.join(lines)
-    consignee = restore_consignee_contacts(consignee, client_contacts)
+    if 'consignee_text' not in destination:
+        consignee = restore_consignee_contacts(consignee, client_contacts)
     consignee = apply_client_phone_format(consignee, client_phone)
     buyer = destination.get('buyer_text') or party_block(destination.get('buyer'),destination.get('billing_address')) or consignee
     notify = destination.get('notify_text') or party_block(destination.get('notify_party'),destination.get('notify_party',{}).get('address')) or consignee
@@ -284,7 +248,7 @@ def prepare(state, user, currency, rate, bulk_description=None):
     description = text(bulk_description or '', 2000, 'first-page description')
     if bulk and not description:
         raise ValueError('Enter the first-page description for this bulk PI. The products will be listed in Annexure-1.')
-    return sync_locations({'schema_version':2,'reference':reference,
+    document={'schema_version':2,'reference':reference,
         'pi_format':'bulk' if bulk else 'normal', 'bulk_description':description if bulk else '',
         'date':datetime.now(timezone(timedelta(hours=5,minutes=30))).date().isoformat(),
         'prepared_by':user['username'],'prepared_phone':prepared_phone,'currency':currency,'order':order,
@@ -296,7 +260,8 @@ def prepare(state, user, currency, rate, bulk_description=None):
                     'instructions':destination.get('instructions','')},
         'totals':totals,'source_conversion':deepcopy(totals),'shared_hsn_code':state.get('shared_hsn_code',''),
         'source_state':state,'company':company,'assets':assets,
-        'source_updated_at':state['order']['updated_at']})
+        'source_updated_at':state['order']['updated_at']}
+    return document if destination.get('pi_preview_text') else sync_locations(document)
 
 
 def edit(document, edits, *, allow_pi_reference=False):
@@ -319,7 +284,8 @@ def edit(document, edits, *, allow_pi_reference=False):
         if words:doc['amount_in_words'] = words
         else:doc.pop('amount_in_words',None)
     if 'prepared_phone' in edits:
-        doc['prepared_phone']=phone(edits['prepared_phone'])
+        phone(edits['prepared_phone'])  # Validate without removing the displayed formatting.
+        doc['prepared_phone']=edits['prepared_phone']
     if 'date' in edits:
         raw = text(edits['date'],10,'PI date')
         try:
@@ -339,13 +305,40 @@ def edit(document, edits, *, allow_pi_reference=False):
         if not doc['order']['pi_reference']:
             raise ValueError('Enter the Proforma Invoice No.')
         doc['reference'] = doc['order']['pi_reference']
+    if doc['order']['destination'] != document['order']['destination']:
+        sync_locations(doc)
     if 'delivery' in edits:
         if not isinstance(edits['delivery'],dict) or set(edits['delivery'])-{
                 'consignee_text','buyer_text','notify_text','instructions','notify_is_same','consignee_emails','consignee_phones',
                 'consignee_gst_number','consignee_pic','consignee_address'}:
             raise ValueError('Invalid PI party fields.')
-        snapshot,_,_ = text_delivery(edits['delivery'],doc['delivery'],doc['order']['destination'],True)
-        doc['delivery'] = {key:snapshot[key] for key in ('consignee_text','buyer_text','buyer_is_separate','notify_text','notify_is_same','consignee_emails','consignee_phones','consignee_gst_number','consignee_pic','consignee_address','instructions')}
+        party_edits=edits['delivery']
+        if set(party_edits).issubset({'consignee_text','buyer_text','notify_text','instructions'}):
+            delivery=doc['delivery']
+            for key in ('consignee_text','buyer_text','notify_text','instructions'):
+                if key not in party_edits:continue
+                value=party_edits[key]
+                if key=='instructions':
+                    delivery[key]=text(value,2000,'delivery instructions')
+                    continue
+                # Validate contacts while retaining the user's original text and formatting.
+                _,party,address=parse_block(value,doc['order']['destination'])
+                delivery[key]=value
+                if key=='consignee_text':
+                    delivery.update(consignee=party,shipping_address=address,
+                        consignee_address='\n'.join(filter(None,[party['name'],address.get('line1','')])),
+                        consignee_emails=[v.strip() for v in party['email'].split(',') if v.strip()],
+                        consignee_phones=[v.strip() for v in party['phone'].split(',') if v.strip()],
+                        consignee_gst_number=party['gst_number'],consignee_pic=party['pic'])
+                elif key=='buyer_text':
+                    delivery['buyer_is_separate']=value.strip()!='(Same as consignee)' and address_only(value,doc['order']['destination']).strip()!=address_only(delivery['consignee_text'],doc['order']['destination']).strip()
+                    delivery.update(buyer=party,billing_address=address)
+                else:
+                    delivery['notify_is_same']=value.strip()=='(Same as consignee)' or address_only(value,doc['order']['destination']).strip()==address_only(delivery['consignee_text'],doc['order']['destination']).strip()
+                    delivery['notify_party']={**party,'address':address}
+        else:
+            snapshot,_,_ = text_delivery(party_edits,doc['delivery'],doc['order']['destination'],True)
+            doc['delivery'] = {key:snapshot[key] for key in ('consignee_text','buyer_text','buyer_is_separate','notify_text','notify_is_same','consignee_emails','consignee_phones','consignee_gst_number','consignee_pic','consignee_address','instructions')}
     if 'consignee_gst_number' in edits:
         number_value = text(edits['consignee_gst_number'],200,'consignee GST number')
         doc['delivery']['consignee_text'] = with_gst(doc['delivery']['consignee_text'], number_value)
@@ -411,7 +404,7 @@ def edit(document, edits, *, allow_pi_reference=False):
             else:
                 calculation_rate = conversion_rates(needed)
     doc['totals'] = calculate(state,doc['currency'],calculation_rate,Decimal(doc['totals']['tax_rate']))
-    return sync_locations(doc)
+    return doc
 
 
 def recalculate(document, edits):
@@ -479,7 +472,9 @@ def print_document(document, edits, *, allow_pi_reference=False):
             for key in ('description','hsn_code','item_condition','uom'):
                 value=changes.get(line['id'],{}).get(key)
                 if isinstance(value,str):line[key]=value[:20000]
-    return sync_locations(doc)
+    if doc['order']['destination'] != document['order']['destination']:
+        sync_locations(doc)
+    return doc
 
 
 class PiDetailsRequired(ValueError):

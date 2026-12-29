@@ -62,11 +62,11 @@ def parse_block(value, country=''):
     if party['phone']:
         numbers = [value.strip() for value in re.split(r'[,\n]+', party['phone'])]
         normalized = []
-        for value in numbers:
-            if value in CALLING_CODES.values() or (unfinished_phone and len(re.sub(r'\D', '', value)) < 7):
-                normalized.append(value)
+        for number_value in numbers:
+            if number_value in CALLING_CODES.values() or (unfinished_phone and len(re.sub(r'\D', '', number_value)) < 7):
+                normalized.append(number_value)
             else:
-                normalized.append(phone(value))
+                normalized.append(phone(number_value))
         party['phone'] = ', '.join(normalized)
     for key in ('pic', 'gst_number'):
         party[key] = text(party[key], 200, key)

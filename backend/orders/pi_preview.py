@@ -159,8 +159,26 @@ def persist_order_edits(connection, order_id, user, order, previous, doc):
                 ",updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
                 [*updates.values(),user['id'],line['id']])
     if delivery_changed:
-        snapshot = text_delivery(doc['delivery'],previous['delivery'],doc['order']['destination'],True)
-        save_delivery(connection,order_id,snapshot,user['id'])
+        source = {key:value for key,value in (previous['source_state'].get('delivery') or {}).items()
+                  if key in ('consignee_text','buyer_text','notify_text','instructions','consignee','buyer',
+                             'notify_party','shipping_address','billing_address','consignee_address',
+                             'consignee_emails','consignee_phones','consignee_gst_number','consignee_pic',
+                             'buyer_is_separate','notify_is_same')}
+        for key in ('consignee_text','buyer_text','notify_text','instructions'):
+            if key not in source or doc['delivery'].get(key) != previous['delivery'].get(key):
+                source[key]=doc['delivery'][key]
+        for field,related in {
+            'consignee_text':('consignee','shipping_address','consignee_address','consignee_emails',
+                              'consignee_phones','consignee_gst_number','consignee_pic'),
+            'buyer_text':('buyer','billing_address','buyer_is_separate'),
+            'notify_text':('notify_party','notify_is_same'),
+        }.items():
+            if doc['delivery'].get(field) != previous['delivery'].get(field):
+                for key in related:
+                    if key in doc['delivery']:
+                        source[key]=doc['delivery'][key]
+        source['pi_preview_text']=True
+        save_delivery(connection,order_id,(source,None,None),user['id'])
     if order_changes:
         connection.execute('UPDATE client_orders SET '+', '.join(key+'=?' for key in order_changes)+
             ",updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
@@ -262,15 +280,27 @@ def save_preview(order_id,preview_id=None):
             from backend.orders.policy import check_preview_edits
             check_preview_edits(previous_doc,data,user)
             for_generation=request.args.get('for_generation')=='1'
+            doc=edit(previous_doc,data,allow_pi_reference=can_edit_pi_reference(user))
             if for_generation:
-                doc=print_document(previous_doc,data,allow_pi_reference=can_edit_pi_reference(user))
                 validate_ready(doc)
-            else:doc=edit(previous_doc,data,allow_pi_reference=can_edit_pi_reference(user))
             if doc['reference']!=order['pi_reference']:
                 if order['updated_at']!=doc['source_updated_at']:
                     return jsonify(error='The order changed after this preview was opened. Open a new PI preview.'),409
         else:
-            if set(data)-{'currency','usd_inr_rate','bulk_description'}:raise ValueError('Invalid PI preview fields.')
+            if set(data)-{'currency','usd_inr_rate','bulk_description','resume'}:raise ValueError('Invalid PI preview fields.')
+            if data.get('resume') is True:
+                rows=connection.execute(
+                    'SELECT id,document_json FROM invoice_previews WHERE order_id=? AND created_by=? '
+                    'AND issued_invoice_id IS NULL ORDER BY updated_at DESC, rowid DESC',
+                    (order_id,user['id'])).fetchall()
+                for candidate in rows:
+                    saved=json.loads(candidate['document_json'])
+                    if (saved.get('source_updated_at')==order['updated_at']
+                            and saved.get('currency')==data.get('currency')
+                            and (not data.get('bulk_description') or data['bulk_description']==saved.get('bulk_description'))):
+                        return jsonify(preview_id=candidate['id'],document=saved,layout=preview_layout(saved,user),
+                            missing_fields=missing_details(saved),
+                            pdf_url=f'/api/orders/{order_id}/invoices/preview/{candidate["id"]}/pdf'),201
             original_reference=order['pi_reference']
             order=dict(order)
             existing_invoice=connection.execute(
