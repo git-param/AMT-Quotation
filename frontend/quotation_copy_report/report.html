@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Quotation Copies | AMT Quotation</title>
+  <link rel="stylesheet" href="/static/audit/audit.css">
+  <link rel="stylesheet" href="/static/quotation_copy_report/report.css">
+  <link rel="stylesheet" href="/static/common/sidebar.css">
+  <script src="/static/common/sidebar.js" defer></script>
+  <script src="/static/quotation_copy_report/report.js" defer></script>
+</head>
+<body>
+  <header class="hdr"><div><div class="hdr-logo">Quotation Copies</div><div class="hdr-sub">Quotation copy history</div></div><nav><a class="back-link" href="/">Quotation Tool</a></nav></header>
+
+  <main class="qc-page">
+    <div class="qc-head">
+      <div><h1>Quotation copy history</h1><p>Every quotation your team copied, by person and channel.</p></div>
+      <div class="qc-refresh"><span id="reportUpdated"></span><button id="refreshReport" class="qc-btn" type="button">Refresh</button></div>
+    </div>
+
+    <!-- Summary of the rows that match the filters -->
+    <section class="qc-summary" aria-label="Summary of matching copies">
+      <div class="qc-total">
+        <span id="summaryPeriod">All time</span>
+        <strong id="summaryCopies">–</strong>
+        <span id="summaryDates"></span>
+      </div>
+      <dl class="qc-figures">
+        <div><dt>People</dt><dd id="summaryPeople">–</dd></div>
+        <div><dt>SKUs copied</dt><dd id="summarySkus">–</dd></div>
+        <div><dt>In INR</dt><dd id="summaryInr">–</dd></div>
+        <div><dt>In USD</dt><dd id="summaryUsd">–</dd></div>
+      </dl>
+      <div class="qc-types">
+        <span class="qc-types-title">Copied as</span>
+        <div id="typeBar" class="qc-type-bar" aria-hidden="true"></div>
+        <ul id="typeLegend" class="qc-type-legend"></ul>
+      </div>
+    </section>
+
+    <section class="qc-card" aria-label="Quotation copies">
+      <form id="reportFilters" class="qc-filters">
+        <div class="qc-field qc-field-name">
+          <label for="filterName">Name</label>
+          <input id="filterName" type="search" list="nameOptions" placeholder="Type or pick a name" autocomplete="off">
+          <datalist id="nameOptions"></datalist>
+        </div>
+        <fieldset class="qc-field">
+          <legend>Date</legend>
+          <div id="periodButtons" class="qc-segments">
+            <button type="button" data-period="all" aria-pressed="true">All time</button>
+            <button type="button" data-period="week" aria-pressed="false">This week</button>
+            <button type="button" data-period="month" aria-pressed="false">This month</button>
+            <button type="button" data-period="year" aria-pressed="false">This year</button>
+            <button type="button" data-period="custom" aria-pressed="false" aria-controls="customDates" aria-expanded="false">Custom</button>
+          </div>
+        </fieldset>
+        <fieldset class="qc-field">
+          <legend>Currency</legend>
+          <div id="currencyButtons" class="qc-segments">
+            <button type="button" data-currency="" aria-pressed="true">All</button>
+            <button type="button" data-currency="INR" aria-pressed="false">₹ INR</button>
+            <button type="button" data-currency="USD" aria-pressed="false">$ USD</button>
+          </div>
+        </fieldset>
+        <div id="customDates" class="qc-custom" hidden>
+          <div class="qc-field"><label for="dateFrom">From</label><input id="dateFrom" type="date"></div>
+          <div class="qc-field"><label for="dateTo">To</label><input id="dateTo" type="date"></div>
+          <p id="dateError" class="qc-date-error" role="alert"></p>
+        </div>
+      </form>
+
+      <div class="qc-toolbar">
+        <p id="reportCount" role="status" aria-live="polite"></p>
+        <button id="clearFilters" class="qc-link" type="button" hidden>Clear filters</button>
+        <button id="exportExcel" class="qc-btn qc-btn-excel" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4-4m-4 4-4-4M4 19h16"/></svg>
+          <span id="exportLabel">Export to Excel</span>
+        </button>
+      </div>
+      <p id="reportStatus" class="qc-status" role="status" aria-live="polite"></p>
+
+      <div class="qc-table-wrap" tabindex="0" role="region" aria-label="Quotation copy history">
+        <table class="qc-table">
+          <thead><tr><th scope="col">Name</th><th scope="col">Date &amp; time</th><th scope="col">Type</th><th scope="col">Currency</th><th scope="col">SKUs</th></tr></thead>
+          <tbody id="reportRows"></tbody>
+        </table>
+      </div>
+      <footer class="qc-pagination">
+        <button id="reportPrev" class="qc-btn" type="button" disabled>Previous</button>
+        <span id="reportPage"></span>
+        <button id="reportNext" class="qc-btn" type="button" disabled>Next</button>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>

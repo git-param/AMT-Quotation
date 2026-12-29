@@ -7,6 +7,8 @@ from backend.common.auth import get_current_user, permission_required
 from backend.config import FRONTEND_DIR
 from backend.database import get_db
 from backend.security.audit import record_action
+from backend.quotation_copy_report.formatting import describe_copy_type
+import json
 
 bp = Blueprint('audit', __name__)
 
@@ -24,9 +26,25 @@ def audit_page():
     return send_file(FRONTEND_DIR / 'audit' / 'audit.html')
 
 
+@bp.route('/quotation-copies')
+@permission_required('quotation_copies.view')
+def quotation_copies_page():
+    return send_file(FRONTEND_DIR / 'quotation_copy_report' / 'report.html')
+
+
 @bp.route('/api/audit-logs')
 @permission_required('audit.view')
 def audit_rows():
+    return _audit_rows()
+
+
+@bp.route('/api/quotation-copies')
+@permission_required('quotation_copies.view')
+def quotation_copy_rows():
+    return _audit_rows()
+
+
+def _audit_rows():
     try:
         page = int(request.args.get('page', '1'))
         size = int(request.args.get('page_size', '50'))
@@ -77,8 +95,17 @@ def audit_rows():
             'FROM events ORDER BY action,username,role').fetchall()
     finally:
         connection.close()
+    events = [dict(row) for row in rows]
+    for event in events:
+        if event['action'] == 'sku_copy':
+            try:
+                details = json.loads(event['details'] or '{}')
+                if isinstance(details, dict):
+                    event['copy_report'] = describe_copy_type(details.get('copy_type'))
+            except (ValueError, TypeError):
+                pass
     return jsonify(
-        events=[dict(row) for row in rows], total=total, page=page,
+        events=events, total=total, page=page,
         page_size=size, pages=max(1, (total + size - 1) // size),
         actions=sorted({row['action'] for row in options}),
         users=sorted({row['username'] for row in options if row['username']}),

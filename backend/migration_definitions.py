@@ -1173,5 +1173,11 @@ MIGRATIONS = (
         "UPDATE sqlite_sequence SET seq=max(seq,COALESCE((SELECT seq FROM sgd_currency_sequences WHERE name=sqlite_sequence.name),seq)) WHERE name IN ('client_enquiries','enquiry_sku_lines','client_orders','order_sku_lines','order_invoices','order_invoice_versions')",
         'DROP TABLE sgd_currency_sequences',
     )),
+    (49, 'quotation_copies_permission', (
+        "INSERT INTO permissions(code,description) VALUES "
+        "('quotation_copies.view','View quotation copy history')",
+        "INSERT OR IGNORE INTO role_permissions(role_code,permission_code) "
+        "VALUES('admin','quotation_copies.view')",
+    )),
 
 )
