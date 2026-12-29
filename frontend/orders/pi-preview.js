@@ -11,7 +11,13 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   let printUrl=null;
   let calculationTimer=null,calculationVersion=0,calculated=[];
   let rateHeaders=[];
+  let lineDisplays=[];
   let savedValues=new Map();
+  // Amounts on the page stay greyed out until the server confirms them, so an
+  // old total is never mistaken for the total of the current quantity.
+  // Discounted rates carry 8 decimals; drop only the trailing zeros (90.00000000 -> 90.00).
+  const shownRate=value=>String(value).replace(/(\.\d{2}\d*?)0+$/,'$1');
+  function setTotalsPending(pending){paper.classList.toggle('pi-totals-pending',pending);}
   let gstEditor=null;
   function updateRateHeading(){
     const units=new Set(state.document.totals.lines.map((line,index)=>{
@@ -24,12 +30,20 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   function scheduleCalculation(){
     if(calculationTimer)clearTimeout(calculationTimer);
     const version=++calculationVersion;
+    setTotalsPending(true);
     calculationTimer=setTimeout(async()=>{
       try{
         const data=collect();
         const result=await api(state.base+'/'+state.preview_id+'/calculate',json('POST',{lines:data.lines,shipping_charges:data.shipping_charges,bank_charges:data.bank_charges}));
         if(version!==calculationVersion||issued)return;
         state.document.totals=result.totals;
+        // Discounted rates and notes are derived from quantity by the server.
+        for(const display of lineDisplays){
+          const line=result.totals.lines[display.index];
+          if(!line)continue;
+          if(display.rate)display.rate.value=shownRate(line.net_unit_price||line.unit_price);
+          if(display.note){display.note.textContent=line.discount_label||'';display.note.hidden=!line.discount_label;}
+        }
         for(const item of calculated){
           if(item.autoQuantity&&(state.document.annexure_quantity||inputs.find(entry=>entry.input===item.input)?.modified))continue;
           if(item.path==='amount_in_words'&&(state.document.amount_in_words||inputs.find(entry=>entry.input===item.input)?.modified))continue;
@@ -37,8 +51,13 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           if(item.input){item.input.value=value;if(item.input.tagName==='TEXTAREA')fitText(item.input);}
           else item.node.textContent=item.accounting?Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):(item.amount?({USD:'$ ',INR:'\u20b9 ',AED:'AED ',GBP:'\u00a3 ',EUR:'\u20ac ',SGD:'S$ '})[state.document.currency]:'')+value;
         }
+        setTotalsPending(false);
+        status.classList.remove('error');
         status.textContent='Totals updated in '+state.document.currency+'. Use Update preview to save your changes.';
-      }catch(error){if(version===calculationVersion)status.textContent=error.message;}
+      }catch(error){
+        if(version!==calculationVersion||issued)return;
+        status.textContent='Totals not updated: '+error.message;status.classList.add('error');
+      }
     },250);
   }
   function clearPrintUrl(){if(printUrl){URL.revokeObjectURL(printUrl);printUrl=null;}}
@@ -49,6 +68,8 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     return n;
   };
   function valueOf(item) {
+    // A saved value that is no longer on the list is kept until one is chosen.
+    if(item.unlisted!==undefined&&!item.input.value)return item.unlisted;
     if(!item.primaryInput)return item.input.value;
     const primary=item.primaryInput.value, secondary=item.input.value;
     const gst=item.gstEditor;
@@ -69,11 +90,15 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       const combined=[gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n');
       gst.input.value=window.orderLocations.gstNumber(combined).replace(/^\*required$/i,'');
       gst.party.input.value=strip(gst.party.input.value);
+      // Redraw the coloured copy behind the box; it still held the GST line,
+      // which pushed every contact one row down.
+      fitText(gst.party.input);
       gst.active=true;
     }else if(!india&&gst.active){
       const combined=window.orderLocations.withGst([gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n'),'');
       const parts=window.orderLocations.partyParts(combined,destination);
       gst.party.primaryInput.value=parts[0];gst.party.input.value=parts[1];
+      fitText(gst.party.primaryInput);fitText(gst.party.input);
       gst.active=false;
     }
     if(!gst.active){gst.wrap.hidden=true;return;}
@@ -90,6 +115,30 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const missing=!gst.input.value.trim()||gst.input.value.trim().toLowerCase()==='*required';
     gst.indicator.hidden=!missing;
     gst.input.setAttribute('aria-invalid',String(missing));
+  }
+  // Same rules as contact_markers.py: prompt for each missing phone, PIC and
+  // email, and drop the prompt once a value is entered beside it.
+  const contactPatterns=[
+    ['Tel/Phone',/^(\s*(?:Tel(?:\/Phone)?|Telephone|Phone)\s*:)(.*)$/i],
+    ['PIC',/^(\s*PIC\s*:)(.*)$/i],
+    ['Email',/^(\s*E-?mail\s*:)(.*)$/i]
+  ];
+  function markMissingContacts(text){
+    const lines=text?text.split('\n'):[];
+    contactPatterns.forEach(([label,pattern],index)=>{
+      let found=false;
+      lines.forEach((line,row)=>{
+        const match=line.match(pattern);if(!match)return;
+        found=true;
+        const value=match[2].replace(/\*required/gi,'').trim();
+        const missing=!value||(label==='Tel/Phone'&&value.replace(/\D/g,'').length<7);
+        lines[row]=[match[1],value,missing?'*required':''].filter(Boolean).join(' ');
+      });
+      if(found)return;
+      const later=lines.findIndex(line=>contactPatterns.slice(index+1).some(([,other])=>other.test(line)));
+      lines.splice(later<0?lines.length:later,0,label+': *required');
+    });
+    return lines.join('\n');
   }
   function setupGstEditor(){
     const party=inputs.find(item=>item.path==='delivery.consignee_text');
@@ -144,10 +193,17 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     wrap.append(node("span", label));
     const unit=path.endsWith('.uom');
     const input = node(unit||options?'select':multiline ? "textarea" : "input");
-    if (!multiline&&!unit) input.type = type;
+    if (!multiline&&!unit&&!options) input.type = type;
     if(unit)for(const value of ['PCs','Lot','Kit','set']){const option=node('option',value==='set'?'Set':value);option.value=value;input.append(option);}
     if(options)for(const [optionValue,optionLabel] of options){const option=node('option',optionLabel);option.value=optionValue;input.append(option);}
     input.value = value ?? "";
+    let unlisted;
+    if(input.tagName==='SELECT'&&value&&input.value!==value){
+      unlisted=value;
+      const current=node('option',value+' (choose from list)');current.value='';current.disabled=true;
+      input.querySelector('option[value=""]')?.remove();
+      input.prepend(current);input.value='';
+    }
     input.dataset.piField = path;
     input.setAttribute("aria-label", label);
     if (path === 'order.destination') {
@@ -161,6 +217,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           if(input.value!=='INDIA')value=window.orderLocations.withGst(value,'');
           if(consignee.primaryInput){const [primary,secondary]=window.orderLocations.partyParts(value,input.value);consignee.primaryInput.value=primary;consignee.input.value=secondary;}
           else consignee.input.value=value;
+          if(consignee.primaryInput)consignee.input.value=markMissingContacts(consignee.input.value);
           fitText(consignee.input);
           refreshGstEditor();
           contactWarnings();
@@ -192,7 +249,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     };
     wrap.append(input);
     parent.append(wrap);
-    inputs.push({ input, path });
+    inputs.push({ input, path, unlisted });
     return input;
   }
   function partyField(parent, value, path, initialBuyerCountry='') {
@@ -265,6 +322,8 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       mirror.scrollTop=input.scrollTop;
     };
     input.addEventListener('scroll',()=>{mirror.scrollTop=input.scrollTop;});
+    // Leaving the field restores the prompt for any contact that was cleared.
+    input.addEventListener('change',()=>{input.value=markMissingContacts(input.value);fitText(input);contactWarnings();});
     const entry=inputs.at(-1);
     entry.primaryInput=primaryInput;
     entry.group=group;
@@ -307,17 +366,32 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     if(String(patch.shipping_charges).toLowerCase()==='free')patch.shipping_charges='0.00';
     return patch;
   }
+  function requireNumbers(){
+    // The server would otherwise print the last saved value for an empty field.
+    for(const item of inputs){
+      const key=item.path.match(/^lines\.(\d+)\.(quantity|unit_price)$/);
+      if(!key||item.input.readOnly)continue;
+      const value=item.input.value.trim(),number=Number(value);
+      if(value&&Number.isFinite(number)&&(key[2]==='quantity'?number>0:number>=0))continue;
+      const failure=new Error(`Enter a valid ${key[2]==='quantity'?'quantity':'unit price'} for item ${Number(key[1])+1}.`);
+      failure.input=item.input;throw failure;
+    }
+  }
   async function save(forGeneration=false){
+    requireNumbers();
     const base=state.base;
     state={...await api(base+'/'+state.preview_id+(forGeneration?'?for_generation=1':''),json('PUT',changes())),base};
     onSaved(state.document);
     render();
   }
+  // Fields are locked while a request runs: typing during a save would be lost
+  // when the page redraws, and typing during a print would be missing from it.
+  function lockFields(locked){if(paper)paper.inert=locked;}
   async function run(callback){
-    if(busy)return;busy=true;host.setAttribute('aria-busy','true');
+    if(busy)return;busy=true;lockFields(true);status.classList.remove('error');host.setAttribute('aria-busy','true');
     toolbar.querySelectorAll('button').forEach(button=>button.disabled=true);
-    try{await callback();}catch(error){status.textContent=error.message;status.classList.add('error');status.focus();if(error.details?.code==='exwork_india_required')window.alert(error.message);window.skuFeedback?.show(error.message,true);}
-    finally{busy=false;host.setAttribute('aria-busy','false');status.classList.remove('is-generating');toolbar.querySelectorAll('button').forEach(button=>button.disabled=false);}
+    try{await callback();}catch(error){status.textContent=error.message;status.classList.add('error');lockFields(false);(error.input||status).focus();if(error.details?.code==='exwork_india_required')window.alert(error.message);window.skuFeedback?.show(error.message,true);}
+    finally{busy=false;lockFields(false);host.setAttribute('aria-busy','false');status.classList.remove('is-generating');toolbar.querySelectorAll('button').forEach(button=>button.disabled=false);}
   }
   function button(label,callback,primary=false){
     const control=node('button',label,'btn-sm'+(primary?' btn-add':''));control.type='button';control.dataset.action=label.toLowerCase().replaceAll(' ','-');
@@ -325,13 +399,14 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   }
   function render(){
     if(calculationTimer)clearTimeout(calculationTimer);calculationVersion++;calculated=[];
-    host.replaceChildren();host.hidden=false;inputs=[];rateHeaders=[];gstEditor=null;
+    host.replaceChildren();host.hidden=false;inputs=[];rateHeaders=[];lineDisplays=[];gstEditor=null;
     toolbar=node('div',undefined,'pi-preview-toolbar');host.append(toolbar);
     button('Close preview',async()=>{host.hidden=true;await onClosed();});
     if(!issued){
       button('Update preview',save);
       button('Edit invoice',async()=>{printFrame.hidden=true;paper.hidden=false;});
       button('PDF print preview',async()=>{
+        requireNumbers();
         contactWarnings(true);
         const response=await fetch(state.base+'/'+state.preview_id+'/print',json('POST',collect()));
         if(!response.ok){
@@ -375,6 +450,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const scroll=node('div',undefined,'pi-paper-scroll');paper=node('article',undefined,'pi-paper');scroll.append(paper);host.append(scroll);
     printFrame=node('iframe');printFrame.title='Exact PI PDF print preview';printFrame.className='pi-print-frame';printFrame.hidden=true;host.append(printFrame);
     renderGrid();
+    lockFields(busy);
     setupGstEditor();
     if(issued&&gstEditor)gstEditor.input.disabled=true;
     savedValues=new Map(inputs.map(item=>[item.path,valueOf(item)]));
@@ -429,6 +505,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           if (section.name === "parties" && cell.placeholder) continue;
           const td = node("td", undefined, "pi-cell-" + (cell.style || "normal")); td.colSpan = cell.span;
           if (cell.rowspan) td.rowSpan = cell.rowspan;
+          if (cell.calculated || cell.discounted_rate) td.classList.add('pi-calculated');
           if (cell.total_cell) td.classList.add('pi-total-cell');
           if (cell.center) td.classList.add('pi-cell-center');
           if (cell.nowrap) td.classList.add('pi-nowrap');
@@ -443,7 +520,13 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           } else if (cell.field) {
             const amount = cell.style.includes("amount") && !cell.free;
             const input = field(td, cell.label || (amount ? symbol : cell.aria || cell.field.split(".").at(-1).replaceAll("_", " ")), cell.free ? 'Free' : cell.value, cell.field, cell.multiline, cell.free ? 'text' : cell.type || "text", cell.options || null);
-            if(cell.discounted_rate){input.readOnly=true;input.dataset.discountedRate='true';input.title='Discounted rate per item. Edit the order item price before applying the discount.';}
+            if(cell.discounted_rate){
+              input.readOnly=true;input.value=shownRate(input.value);input.dataset.discountedRate='true';input.title='Discounted rate per item. Edit the order item price before applying the discount.';
+              const index=Number(cell.field.split('.')[1]);
+              let display=lineDisplays.find(item=>item.index===index);
+              if(!display){display={index};lineDisplays.push(display);}
+              display.rate=input;
+            }
             if(cell.calculated)calculated.push({path:cell.calculated,input,autoQuantity:cell.auto_quantity});
             if(cell.auto_quantity){input.maxLength=200;input.title='Edit the displayed total quantity. Clear to restore the automatic total.';}
             if (cell.readonly) { input.readOnly = true; input.title = cell.field==='order.pi_reference'?'The PI number is confirmed from the database when you generate PDF or Excel.':cell.field?.endsWith('.line_total')?'Calculated after discount. Edit quantity or unit price to change this amount.':cell.field?.startsWith('lines.')?'Lookup SKU details can only be edited by Admins and Sales TLs.':'Shared HSN code managed in Configuration'; }
@@ -484,7 +567,13 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
             }
             if (cell.uom_field) {field(td, "UOM", cell.uom==='Set'?'set':cell.uom, cell.uom_field);td.classList.add("pi-quantity-cell");}
             else if(cell.uom){const wrap=td.lastChild;wrap.classList.add('pi-quantity-inline');wrap.append(node('span',cell.uom,'pi-quantity-uom'));}
-            if (cell.discount_note) td.append(node('small',cell.discount_note));
+            if (cell.discount_note) {
+              const note=node('small',cell.discount_note);td.append(note);
+              const index=Number(cell.field.split('.')[1]);
+              let display=lineDisplays.find(item=>item.index===index);
+              if(!display){display={index};lineDisplays.push(display);}
+              display.note=note;
+            }
           } else {
             const content=node('div',undefined,'pi-cell-text');let value=content;
             if(cell.accounting){

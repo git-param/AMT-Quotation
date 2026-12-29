@@ -10,9 +10,11 @@ from backend.config import ROOT_DIR
 from backend.client_leads.details import text,phone
 from backend.enquiries.lines import number, serialize
 from backend.orders.company import get_profile
+from backend.orders.contact_markers import strip_required, without_calling_code_only
 from backend.orders.parties import text_delivery, parse_block, LABELS
 from backend.orders.locations import country_block, gst_number, with_gst, without_gst, address_only, COPIED_CONTACT, CALLING_CODES, COUNTRIES
-from backend.orders.service import header, order_line
+from backend.orders.service import (header, order_line, canonical_item_condition,
+    ITEM_CONDITIONS, ITEM_UOMS)
 from backend.common.currencies import CURRENCIES, conversion_rates, configured_rates
 
 ASSETS = ('header.png', 'payment_options.jpg', 'signature.png')
@@ -160,6 +162,87 @@ def sync_locations(doc):
     return doc
 
 
+def normalize_conditions(doc):
+    """Show older free-text conditions (such as 'used') as the matching list option."""
+    for line in doc['totals']['lines']:
+        line['item_condition'] = canonical_item_condition(line.get('item_condition')) or line.get('item_condition') or ''
+    return doc
+
+
+def validated_preview_line(line, original, currency):
+    """Validate one edited line without rejecting untouched historical values.
+
+    Older orders can hold a condition or unit that is no longer on the list.
+    Such a value must not block a quantity change on that line. It is kept until
+    the user picks a listed option; any newly entered value must be on the list.
+    """
+    values = {**{key:value for key,value in line.items() if key != 'id'}, 'currency':currency}
+    values['item_condition'] = canonical_item_condition(values['item_condition']) or values['item_condition']
+    kept = {}
+    for key,allowed,placeholder in (('item_condition',ITEM_CONDITIONS,''),('uom',ITEM_UOMS,'PCs')):
+        if values[key] and values[key] == original.get(key) and values[key] not in allowed:
+            kept[key] = values[key]
+            values[key] = placeholder
+    return {**order_line(values), **kept}
+
+
+def convert_saved(amount, source, target, conversion):
+    """Convert a stored amount with the exchange rate frozen in this PI."""
+    from backend.orders.invoices import money
+    amount = Decimal(amount)
+    if source == target:
+        return money(amount)
+    conversion = conversion or {}
+    rates = conversion.get('exchange_rates')
+    if not (rates and {source,target}.issubset(rates)):
+        if conversion.get('usd_inr_rate') and {source,target} == {'USD','INR'}:
+            rates = {'USD':'1','INR':conversion['usd_inr_rate']}
+        else:
+            rates = conversion_rates({source,target})
+    # Same operation order as invoices.calculate, so cents always agree.
+    return money(amount / Decimal(str(rates[source])) * Decimal(str(rates[target])))
+
+
+def convert_discount(discount, source, target, conversion):
+    """Express a fixed discount value in the target currency; percentages are unchanged."""
+    if not discount or discount['type'] not in ('amount','unit_amount') or source == target:
+        return discount
+    return {**discount,'value':format(convert_saved(discount['value'],source,target,conversion),'.2f')}
+
+
+def preview_discount(doc):
+    """Return the discount in PI currency, and any rate its per-SKU amounts need."""
+    # doc['order'] keeps the currency its discount was entered in. The live
+    # order (source_state) may have changed currency since this PI was saved.
+    discount = convert_discount(doc['order'].get('discount'), doc['order']['currency'],
+                                doc['currency'], doc.get('source_conversion'))
+    if not discount or not discount.get('line_amounts'):
+        return discount, None
+    if not discount.get('line_amounts_currency'):
+        # Older discounts are in each line's original currency. Lines in a
+        # preview are already converted, so read it from the first conversion.
+        originals = {str(line['id']):line for line in
+                     [*doc['totals']['lines'], *(doc.get('source_conversion') or {}).get('lines',[])]}
+        sources = {key:originals[key].get('source_currency') or originals[key]['currency']
+                   for key in discount['line_amounts'] if key in originals}
+        if len(set(sources.values())) == 1:
+            discount = {**discount,'line_amounts_currency':next(iter(sources.values()))}
+        else:
+            discount = {**discount,'line_amounts_currency':doc['currency'],'line_amounts':{
+                key:format(convert_saved(value,sources.get(key,doc['currency']),doc['currency'],
+                                         doc.get('source_conversion')),'.2f')
+                for key,value in discount['line_amounts'].items()}}
+    needed = {discount['line_amounts_currency'],doc['currency']}
+    if len(needed) == 1:
+        return discount, None
+    conversion = doc.get('source_conversion') or {}
+    if needed.issubset(conversion.get('exchange_rates') or {}):
+        return discount, conversion['exchange_rates']
+    if needed == {'USD','INR'} and conversion.get('usd_inr_rate'):
+        return discount, conversion['usd_inr_rate']
+    return discount, conversion_rates(needed)
+
+
 def prepare(state, user, currency, rate, bulk_description=None):
     from backend.orders.invoices import calculate
     from backend.database import get_db
@@ -261,6 +344,7 @@ def prepare(state, user, currency, rate, bulk_description=None):
         'totals':totals,'source_conversion':deepcopy(totals),'shared_hsn_code':state.get('shared_hsn_code',''),
         'source_state':state,'company':company,'assets':assets,
         'source_updated_at':state['order']['updated_at']}
+    normalize_conditions(document)
     return document if destination.get('pi_preview_text') else sync_locations(document)
 
 
@@ -268,7 +352,7 @@ def edit(document, edits, *, allow_pi_reference=False):
     from backend.orders.invoices import calculate
     if not isinstance(edits,dict) or set(edits)-{'date','prepared_phone','order','delivery','lines','shipping_charges','bank_charges','terms','amount_in_words','consignee_gst_number','bulk_description','annexure_quantity'}:
         raise ValueError('Invalid PI preview fields. Company details and invoice identity cannot be edited.')
-    doc = deepcopy(document)
+    doc = normalize_conditions(deepcopy(document))
     if 'annexure_quantity' in edits:
         if doc.get('pi_format') != 'bulk':
             raise ValueError('Total annexure quantity is only available for bulk PIs.')
@@ -322,7 +406,12 @@ def edit(document, edits, *, allow_pi_reference=False):
                     delivery[key]=text(value,2000,'delivery instructions')
                     continue
                 # Validate contacts while retaining the user's original text and formatting.
-                _,party,address=parse_block(value,doc['order']['destination'])
+                if key=='consignee_text':
+                    # '*required' is a prompt on the page, not a contact to save.
+                    value=strip_required(value)
+                    _,party,address=parse_block(without_calling_code_only(value),doc['order']['destination'])
+                else:
+                    _,party,address=parse_block(value,doc['order']['destination'])
                 delivery[key]=value
                 if key=='consignee_text':
                     delivery.update(consignee=party,shipping_address=address,
@@ -354,7 +443,7 @@ def edit(document, edits, *, allow_pi_reference=False):
                     or line['id'] not in originals or line['id'] in seen):
                 raise ValueError('Invalid or duplicate preview item.')
             seen.add(line['id'])
-            validated = order_line({**{k:v for k,v in line.items() if k!='id'},'currency':doc['currency']})
+            validated = validated_preview_line(line,originals[line['id']],doc['currency'])
             if doc.get('shared_hsn_code'):
                 validated['hsn_code'] = doc['shared_hsn_code']
             result.append({**originals[line['id']],**{k:v for k,v in serialize(validated).items() if k not in ('catalog_original_price','catalog_sale_price')},'manual_entry':originals[line['id']].get('manual_entry',0),'id':line['id']})
@@ -369,40 +458,8 @@ def edit(document, edits, *, allow_pi_reference=False):
                       'shipping_charges':format(Decimal(shipping_minor)/100,'.2f'),
                       'bank_charges':format(Decimal(bank_minor)/100,'.2f')},
              'lines':[{**line,'currency':doc['currency']} for line in lines]}
-    discount = state['order'].get('discount')
-    if discount and discount['type'] in ('amount', 'unit_amount'):
-        discount = deepcopy(discount)
-        source = doc['source_state']['order']['currency']
-        if source != doc['currency']:
-            from backend.orders.invoices import money
-            value = Decimal(discount['value'])
-            rates = doc['source_conversion'].get('exchange_rates')
-            if rates:
-                converted = value / Decimal(rates[source]) * Decimal(rates[doc['currency']])
-            else:
-                rate = Decimal(doc['source_conversion']['usd_inr_rate'])
-                converted = value * rate if source == 'USD' else value / rate
-            discount['value'] = format(money(converted), '.2f')
-        state['order']['discount'] = discount
-    calculation_rate = None
-    discount = state['order'].get('discount') or {}
-    if discount.get('line_amounts'):
-        amount_currency = discount.get('line_amounts_currency')
-        if not amount_currency:
-            selected_ids = set(discount.get('line_ids') or ())
-            amount_currency = next((line.get('source_currency') or line['currency']
-                                    for line in lines
-                                    if discount['scope'] in ('all','total') or line['id'] in selected_ids),
-                                   doc['currency'])
-        if amount_currency != doc['currency']:
-            needed = {amount_currency,doc['currency']}
-            saved_rates = doc.get('source_conversion',{}).get('exchange_rates') or {}
-            if needed.issubset(saved_rates):
-                calculation_rate = saved_rates
-            elif needed.issubset({'USD','INR'}) and doc.get('source_conversion',{}).get('usd_inr_rate'):
-                calculation_rate = Decimal(doc['source_conversion']['usd_inr_rate'])
-            else:
-                calculation_rate = conversion_rates(needed)
+    discount, calculation_rate = preview_discount(doc)
+    state['order']['discount'] = discount
     doc['totals'] = calculate(state,doc['currency'],calculation_rate,Decimal(doc['totals']['tax_rate']))
     return doc
 
@@ -441,17 +498,18 @@ def print_document(document, edits, *, allow_pi_reference=False):
             if not isinstance(line,dict) or type(line.get('id')) is not int or line['id'] not in originals:
                 continue
             original = originals[line['id']]
-            numeric['lines'].append({key:line.get(key,original[key]) if key in ('quantity','unit_price') else original[key]
-                for key in LINE_FIELDS})
-    if 'shipping_charges' in edits:numeric['shipping_charges']=edits['shipping_charges']
-    if 'bank_charges' in edits:numeric['bank_charges']=edits['bank_charges']
-    try:
-        doc = edit(doc,numeric)
-    except ValueError as error:
-        from backend.orders.policy import DiscountLimitError
-        if isinstance(error,DiscountLimitError):raise
-        # Unfinished numeric inputs can still be printed using the last totals.
-        pass
+            values = dict(original)
+            for key in ('quantity','unit_price','uom'):
+                # An empty input can occur while typing. Keep its last value
+                # while still applying the other edits to the print preview.
+                if line.get(key) not in (None, ''):
+                    values[key] = line[key]
+            numeric['lines'].append({key:values[key] for key in LINE_FIELDS})
+    for key in ('shipping_charges','bank_charges'):
+        if key in edits and edits[key] not in (None, ''):numeric[key]=edits[key]
+    # Never silently print stale totals when an item or charge cannot be calculated.
+    # Commercial text is applied separately so unfinished addresses remain printable.
+    doc = edit(doc,numeric)
     for key in ('date','prepared_phone','terms','bulk_description','amount_in_words'):
         if isinstance(edits.get(key),str):doc[key]=edits[key][:20000]
     if isinstance(edits.get('order'),dict):
@@ -469,7 +527,7 @@ def print_document(document, edits, *, allow_pi_reference=False):
     if isinstance(edits.get('lines'),list):
         changes={line.get('id'):line for line in edits['lines'] if isinstance(line,dict) and type(line.get('id')) is int}
         for line in doc['totals']['lines']:
-            for key in ('description','hsn_code','item_condition','uom'):
+            for key in ('sku','description','hsn_code','item_condition'):
                 value=changes.get(line['id'],{}).get(key)
                 if isinstance(value,str):line[key]=value[:20000]
     if doc['order']['destination'] != document['order']['destination']:
@@ -533,7 +591,7 @@ def validate_pdf_details(doc):
     # while still validating other supplied contact details.
     consignee = re.sub(
         r'^\s*(?:Tel(?:/Phone)?|Telephone|Phone)\s*:\s*(\+?\d{1,6})\s*$',
-        '', doc['delivery']['consignee_text'], flags=re.I|re.M)
+        '', strip_required(doc['delivery']['consignee_text']), flags=re.I|re.M)
     try:
         parse_block(consignee, doc['order'].get('destination', ''))
     except ValueError as error:

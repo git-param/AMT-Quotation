@@ -1,5 +1,5 @@
 """PI discount validation and deterministic cent-based allocation."""
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from backend.enquiries.lines import number
 
 CENT = Decimal('0.01')
@@ -52,7 +52,7 @@ def validate(value, lines, rates=None):
             raise ValueError('Set a target price for every selected SKU.')
         clean = {}
         clean_amounts = {}
-        from backend.orders.policy import check_percent
+        from backend.orders.policy import check_percent, check_reduction
         by_id = {str(line['id']): line for line in lines}
         for raw_id, raw_discount in per_line.items():
             if amounts is not None:
@@ -66,11 +66,16 @@ def validate(value, lines, rates=None):
                     if source['currency'] not in factors or amounts_currency not in factors:
                         raise ValueError('Configure exchange rates before entering a discount in a different currency.')
                     base = base / factors[source['currency']] * factors[amounts_currency]
+                # Compare in cents, like the final price: 20% of 180.99 is 36.20.
+                base = base.quantize(CENT, rounding=ROUND_HALF_UP)
+                check_reduction(base, base - discount_amount, sku=source.get('sku', ''))
                 pct = discount_amount / base * 100 if base else Decimal(0)
                 clean_amounts[raw_id] = format(discount_amount, '.2f')
             else:
-                pct = Decimal(number(raw_discount, 6, Decimal('100'), False)) / 100
-            check_percent(pct)
+                # number() scales by the requested 6 decimals, so undo all six.
+                # Dividing by 100 turned 10% into 100000% and refused every discount.
+                pct = Decimal(number(raw_discount, 6, Decimal('100'), False)) / 1000000
+                check_percent(pct)
             clean[raw_id] = format(pct, '.6f').rstrip('0').rstrip('.')
         value = {**value, 'line_percentages': clean}
         if amounts is not None:
@@ -85,6 +90,7 @@ def apply(lines, discount, convert_amount, currency):
     for line in result:
         line.pop('discount_label', None)
         line.pop('net_unit_price', None)
+        line.pop('policy_net_total', None)
     if not discount:
         return result, Decimal(0), Decimal(0)
     selected = [line for line in result if discount['scope'] in ('all', 'total') or line['id'] in discount['line_ids']]
@@ -103,7 +109,10 @@ def apply(lines, discount, convert_amount, currency):
                   else convert_amount(value) * Decimal(quantity) if discount['type'] == 'unit_amount'
                   else convert_amount(value))
         from backend.orders.policy import check_reduction
-        check_reduction(gross,gross-amount)
+        # Only per-unit discounts scale with quantity, so only they use the
+        # per-unit rounding of the limit.
+        per_unit = line_amount is not None or (discount['type'] == 'unit_amount' and not discount.get('line_percentages'))
+        check_reduction(gross,gross-amount,quantity=quantity if per_unit else 1)
         if amount > gross:
             raise ValueError('Discount cannot exceed the amount being discounted.')
         return amount
@@ -121,6 +130,11 @@ def apply(lines, discount, convert_amount, currency):
             if index == len(selected) - 1:
                 amount = total_discount - allocated
             allocated += amount
+            # The order total was already checked against the limit. Spreading
+            # it over lines can move a cent between them, so check each line's
+            # exact share instead of refusing the PI for that rounding cent.
+            share = (total_discount * gross / base).quantize(CENT, rounding=ROUND_DOWN) if base else Decimal(0)
+            line['policy_net_total'] = format(gross - share, '.2f')
         else:
             amount = deduction(gross, line['id'], line['quantity'],line.get('source_currency') or line['currency'])
         line['discount_amount'] = format(amount, '.2f')

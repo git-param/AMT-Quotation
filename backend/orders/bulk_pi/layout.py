@@ -102,7 +102,7 @@ def annexure_section(doc):
             rows[-1][4]['display_text'] = line['net_unit_price']
             rows[-1][4]['value'] = line['net_unit_price']
             rows[-1][4]['discounted_rate'] = True
-        if Decimal(line.get('discount_amount', '0')):
+        if line.get('net_unit_price') or Decimal(line.get('discount_amount', '0')):
             rows[-1][5]['readonly'] = True
     totals = doc['totals']
     # Keep a spacer before the subtotal and charges, as on the cover PI.

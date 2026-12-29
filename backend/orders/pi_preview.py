@@ -1,5 +1,6 @@
 """Client-authorized editable previews and idempotent native PI issuance."""
 from io import BytesIO
+from decimal import Decimal
 import json
 import sqlite3
 from uuid import uuid4
@@ -10,9 +11,9 @@ from backend.common.auth import authenticated_required,get_current_user
 from backend.database import get_db
 from backend.orders.routes import bp
 from backend.orders.service import details,read_order,record_revision
-from backend.orders.service import save_delivery,order_line
+from backend.orders.service import save_delivery,order_line,canonical_item_condition
 from backend.orders.parties import text_delivery
-from backend.orders.pi_document import prepare,edit,validate_ready,validate_pdf_details,print_document,recalculate,missing_details
+from backend.orders.pi_document import prepare,edit,validate_ready,validate_pdf_details,print_document,recalculate,missing_details,convert_discount,normalize_conditions
 from backend.orders import pi_exports
 from backend.orders.pi_layout import layout
 from backend.orders.filenames import invoice_filename
@@ -53,6 +54,7 @@ def preview_layout(document,user):
     model=layout(document)
     allowed=can_edit_pi_reference(user)
     from backend.orders.policy import can_edit_catalog
+    from backend.orders.service import ITEM_CONDITIONS
     locked={i for i,line in enumerate(document['totals']['lines']) if not line.get('manual_entry') and not can_edit_catalog(user)}
     for section in model['sections']:
         for row in section['rows']:
@@ -60,7 +62,11 @@ def preview_layout(document,user):
                 field=cell.get('field') or ''
                 if field.startswith('lines.'):
                     parts=field.split('.')
-                    if int(parts[1]) in locked and parts[-1] not in ('quantity','uom','description'):cell['readonly']=True
+                    if int(parts[1]) in locked and parts[-1] not in ('quantity','uom','description','item_condition'):cell['readonly']=True
+                    if parts[-1]=='item_condition':
+                        # Older free-text values select their matching fixed option.
+                        cell['value']=canonical_item_condition(cell.get('value')) or cell.get('value') or ''
+                        cell['options']=[['','Choose condition'], *[[value,value] for value in ITEM_CONDITIONS]]
                 if cell.get('field')=='order.pi_reference':
                     cell['readonly']=not allowed
     return model
@@ -95,33 +101,27 @@ def persist_order_edits(connection, order_id, user, order, previous, doc):
         order_changes['pi_date'] = doc['date']
     if doc['totals']['shipping'] != previous['totals']['shipping']:
         from backend.enquiries.lines import number
-        from decimal import Decimal
         order_changes['shipping_minor'] = number(doc['totals']['shipping'],2,Decimal('999999999.99'))
     if doc['totals'].get('bank_charges', '0.00') != previous['totals'].get('bank_charges', '0.00'):
         from backend.enquiries.lines import number
-        from decimal import Decimal
         order_changes['bank_charges_minor'] = number(doc['totals']['bank_charges'],2,Decimal('999999999.99'))
-    if ('shipping_minor' in order_changes or 'bank_charges_minor' in order_changes):
-        if order['currency'] != doc['currency']:
-            order_changes['currency'] = doc['currency']
-            discount = doc['order'].get('discount')
-            if discount and discount['type'] in ('amount', 'unit_amount'):
-                from backend.orders.invoices import money
-                from decimal import Decimal
-                rates = doc['source_conversion'].get('exchange_rates')
-                amount = Decimal(discount['value'])
-                if rates:
-                    amount = amount / Decimal(rates[order['currency']]) * Decimal(rates[doc['currency']])
-                else:
-                    rate = Decimal(doc['source_conversion']['usd_inr_rate'])
-                    amount = amount * rate if order['currency'] == 'USD' else amount / rate
-                discount = {**discount,'value':format(money(amount),'.2f')}
-                order_changes['discount_json'] = json.dumps(discount)
-                doc['order']['discount'] = discount
-            doc['order']['currency'] = doc['currency']
-    if order_changes.get('destination','').strip().upper() == 'INDIA' and doc['currency'] == 'INR':
-        order_changes['currency'] = 'INR'
-        doc['order']['currency'] = 'INR'
+    charges_changed = 'shipping_minor' in order_changes or 'bank_charges_minor' in order_changes
+    set_to_india = (order_changes.get('destination','').strip().upper() == 'INDIA'
+                    and doc['currency'] == 'INR')
+    if (charges_changed or set_to_india) and order['currency'] != doc['currency']:
+        # Charges and a fixed discount are stored in the order currency, so they
+        # must all move together when the order takes the PI currency.
+        from backend.enquiries.lines import number
+        order_changes['currency'] = doc['currency']
+        order_changes['shipping_minor'] = number(doc['totals']['shipping'],2,Decimal('999999999.99'))
+        order_changes['bank_charges_minor'] = number(doc['totals'].get('bank_charges','0.00'),2,Decimal('999999999.99'))
+        stored = json.loads(order['discount_json'] or 'null')
+        converted = convert_discount(stored,order['currency'],doc['currency'],doc.get('source_conversion'))
+        if converted != stored:
+            order_changes['discount_json'] = json.dumps(converted)
+        doc['order']['discount'] = convert_discount(doc['order'].get('discount'),
+            doc['order']['currency'],doc['currency'],doc.get('source_conversion'))
+        doc['order']['currency'] = doc['currency']
 
     delivery_changed = doc['delivery'] != previous['delivery']
     old_lines = {line['id']:line for line in previous['totals']['lines']}
@@ -147,6 +147,12 @@ def persist_order_edits(connection, order_id, user, order, previous, doc):
             if not row:
                 raise PreviewConflict('An order item changed after this preview was opened. Open a new PI preview.')
             line_data = {key:line[key] for key in changed}
+            if 'item_condition' not in changed:
+                # An older free-text condition must not block saving a quantity.
+                condition = canonical_item_condition(row['item_condition'])
+                line_data['item_condition'] = condition
+                if condition and condition != row['item_condition']:
+                    changed.add('item_condition')
             values = order_line({**line_data,
                 **({'currency':doc['currency']} if 'unit_price' in changed else {})},row,
                 allow_description_edit=True)
@@ -155,6 +161,12 @@ def persist_order_edits(connection, order_id, user, order, previous, doc):
             updates = {columns.get(key,key):values[columns.get(key,key)] for key in changed}
             if 'unit_price' in changed:
                 updates['currency'] = values['currency']
+                if values['currency'] != row['currency']:
+                    # Keep the catalog's original prices in the line's currency;
+                    # discounts are calculated from them.
+                    for key in ('catalog_original_price','catalog_sale_price'):
+                        if row[key+'_minor'] is not None and line.get(key) is not None:
+                            updates[key+'_minor'] = int(Decimal(line[key])*100)
             connection.execute('UPDATE order_sku_lines SET '+', '.join(key+'=?' for key in updates)+
                 ",updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
                 [*updates.values(),user['id'],line['id']])
@@ -237,6 +249,7 @@ def edit_invoice_preview(order_id, invoice_id):
             for key in structured_consignee:
                 delivery[key] = refreshed['delivery'].get(key, '' if key not in ('consignee_emails', 'consignee_phones') else [])
             document['delivery'] = delivery
+        normalize_conditions(document)
         document['source_invoice_id'] = invoice_id
         document['source_updated_at'] = order['updated_at']
         document['source_state'] = current_state

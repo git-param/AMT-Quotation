@@ -224,7 +224,7 @@ def calculate(state, currency, rate, tax_rate):
         policy_net=Decimal(line.get('policy_net_total',line['line_total']))
         policy_net_totals[line['id']]=policy_net
         check_reduction(Decimal(line['policy_base_price'])*Decimal(line['quantity']),
-                        policy_net,sku=line['sku'])
+                        policy_net,sku=line['sku'],quantity=line['quantity'])
     if summary_discount:
         gross=sum(policy_net_totals.values(),Decimal(0))
         baseline=sum((Decimal(line['policy_base_price'])*Decimal(line['quantity']) for line in lines),Decimal(0))

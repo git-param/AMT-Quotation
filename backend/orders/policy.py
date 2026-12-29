@@ -25,12 +25,23 @@ def maximum_discount(connection=None):
             db.close()
 
 
-def check_reduction(base, net, *, sku='', connection=None):
+def check_reduction(base, net, *, sku='', connection=None, quantity=1):
+    """Enforce the administrator limit on a line or order amount.
+
+    Unit prices and per-unit discounts are rounded to cents before they are
+    multiplied by quantity. Pass that quantity so the limit is rounded the same
+    way; otherwise a discount accepted for 1 piece can be refused for 10.
+    """
     if not has_request_context():
         return
     base, net = Decimal(base), Decimal(net)
     limit = maximum_discount(connection)
-    allowed = (base * limit / 100).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
+    def rounded_limit(amount):
+        return (amount * limit / 100).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
+    quantity = Decimal(quantity)
+    allowed = rounded_limit(base)
+    if quantity > 1:
+        allowed = max(allowed, rounded_limit(base / quantity) * quantity)
     reduction = base - net
     if reduction > allowed:
         g.discount_policy_violation = {
@@ -127,7 +138,8 @@ def check_document_discount(document):
     lines=document['totals']['lines']
     for line in lines:
         base=Decimal(str(line.get('policy_base_price',line['unit_price'])))*Decimal(line['quantity'])
-        check_reduction(base,Decimal(line.get('policy_net_total',line['line_total'])),sku=line['sku'])
+        check_reduction(base,Decimal(line.get('policy_net_total',line['line_total'])),sku=line['sku'],
+                        quantity=line['quantity'])
     summary=Decimal(document['totals'].get('summary_discount','0'))
     if summary:
         base=sum((Decimal(str(line.get('policy_base_price',line['unit_price'])))*Decimal(line['quantity']) for line in lines),Decimal(0))

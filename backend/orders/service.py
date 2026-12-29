@@ -15,6 +15,7 @@ from backend.orders.parties import TEXT_FIELDS, text_delivery
 STATUSES = ('draft', 'confirmed', 'processing', 'dispatched', 'completed',
             'cancelled')
 ITEM_CONDITIONS = ('Used / Second Hand', 'New / Surplus', 'Refurbished', 'For part')
+ITEM_UOMS = ('PCs', 'Lot', 'Kit', 'set')
 
 
 def canonical_item_condition(value):
@@ -67,7 +68,7 @@ def order_line(data, existing=None, allow_description_edit=False):
         raise ValueError('Choose a valid item condition from the list.')
     if not values['uom']:
         raise ValueError('Unit of measure is required.')
-    if values['uom'] not in ('PCs','Lot','Kit','set') and (existing is None or 'uom' in data):
+    if values['uom'] not in ITEM_UOMS and (existing is None or 'uom' in data):
         raise ValueError('Choose PCs, Lot, Kit or set as the unit of measure.')
     values['manual_entry'] = manual_entry
     from flask import has_request_context

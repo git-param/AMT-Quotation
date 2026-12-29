@@ -3183,6 +3183,11 @@ body.embedded #orderForm .consignee-editor textarea {
   caret-color: #000;
   background: transparent !important;
 }
+/* The visible text is the copy behind this box, so only tint a selection. */
+.pi-paper .pi-company-grid .pi-contact-highlighted textarea::selection {
+  color: transparent;
+  background: rgba(37, 99, 235, .28);
+}
 .pi-company-grid td.pi-open-left {
   border-left: 0;
 }
@@ -5604,4 +5609,15 @@ main.wrap > .page-intro h1 {
   .choices button {
     transition: none;
   }
+}
+
+/* Amounts waiting for the server's recalculation (screen only, never printed). */
+.pi-paper.pi-totals-pending .pi-calculated {
+  opacity: .4;
+}
+/* Fit the longest condition, 'Used / Second Hand', in its narrow column. */
+.pi-paper .pi-company-grid .pi-field select[data-pi-field$=".item_condition"] {
+  padding: 2px 0;
+  font-size: 9px;
+  letter-spacing: -.2px;
 }

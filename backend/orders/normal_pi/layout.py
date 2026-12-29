@@ -5,7 +5,8 @@ is a layout definition only; it never opens a workbook or changes PI amounts.
 """
 from decimal import Decimal
 import re
-from backend.orders.locations import party_parts, address_only, COUNTRIES, party_country
+from backend.orders.locations import party_parts, address_only, COUNTRIES, party_country, gst_number, with_gst
+from backend.orders.contact_markers import add_required
 from backend.orders.terms_config import TERMS_BY_CURRENCY, RETURN_POLICY_TEXT, RETURN_POLICY_LABEL
 
 WIDTHS = [5,15.85546875,19.5703125,11.7109375,14.42578125,
@@ -89,6 +90,11 @@ def layout(doc):
         return c(col,span,display,field=path,value=value,editor_value=editor_value,
                  multiline=True,party=True,**({'buyer_country':buyer_country} if path=='delivery.buyer_text' else {}),**extra)
     order,total=doc['order'],doc['totals']
+    # Prompt for missing contacts here so preview, PDF and Excel always agree.
+    consignee_text=add_required(doc['delivery']['consignee_text'])
+    if (order.get('destination','').strip().upper()=='INDIA' and not gst_number(consignee_text)
+            and not gst_number(doc['delivery']['buyer_text'])):
+        consignee_text=with_gst(consignee_text,'*required')
     seller=list(doc['company']['seller'])
     office_addresses=list(doc['company'].get('office_addresses', []))
     prepared_label='Prepared By: '+doc['prepared_by']
@@ -127,11 +133,11 @@ def layout(doc):
     for value in seller[6:]:header.append([c(0,5,value),c(5,6)])
     parties=[
         [c(0,5,'Consignee','bold'),c(5,6,'Buyer Details','bold')],
-        [party_cell(0,5,doc['delivery']['consignee_text'],'delivery.consignee_text',editor_rows=3),
+        [party_cell(0,5,consignee_text,'delivery.consignee_text',editor_rows=3),
          party_cell(5,6,doc['delivery']['buyer_text'],'delivery.buyer_text')],
         [c(0,5,'',placeholder=True),c(5,6,'Notify Details','bold',line_top=True)],
         [c(0,5,'',placeholder=True),party_cell(5,6,doc['delivery']['notify_text'],'delivery.notify_text')]]
-    primary,secondary=party_parts(doc['delivery']['consignee_text'],doc.get('order',{}).get('destination',''))
+    primary,secondary=party_parts(consignee_text,doc.get('order',{}).get('destination',''))
     parties[1][0]['text']=primary
     parties[1][0]['bottom_contacts']=True
     parties[-1][0].update(text=secondary,bottom_aligned=True,
@@ -160,7 +166,7 @@ def layout(doc):
             items[-1][-2]['display_text'] = line['net_unit_price']
             items[-1][-2]['value'] = line['net_unit_price']
             items[-1][-2]['discounted_rate'] = True
-        if Decimal(line.get('discount_amount', '0')):
+        if line.get('net_unit_price') or Decimal(line.get('discount_amount', '0')):
             items[-1][-1]['readonly'] = True
     # Every normal PI starts its item list with the default description heading.
     if doc.get('pi_format','normal') == 'normal':
