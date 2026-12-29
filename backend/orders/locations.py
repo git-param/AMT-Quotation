@@ -11,6 +11,16 @@ CONTACT_LINE = re.compile(r'^\s*(?:GST(?:IN|\s*(?:No\.?|Number))?|Tel(?:/Phone)?
 COPIED_CONTACT = re.compile(r'^\s*(?:GST(?:IN|\s*(?:No\.?|Number))?|Tel(?:/Phone)?|Telephone|Phone|PIC|E-?mail)\s*:', re.I)
 
 
+def party_country(value, fallback=''):
+    """Read an explicitly saved party country before using a structured fallback."""
+    value = str(value or '')
+    explicit = re.search(r'^\s*Country[ \t]*:[ \t]*(.+)$', value, re.I | re.M)
+    if explicit:
+        return explicit[1].strip().upper()
+    return next((line.strip().upper() for line in value.splitlines()[1:]
+                 if line.strip().upper() in COUNTRIES), str(fallback or '').strip().upper())
+
+
 def phone_block(value, country):
     """Add a calling code to national numbers; retain explicit international edits."""
     prefix = CALLING_CODES.get(str(country).strip().upper())

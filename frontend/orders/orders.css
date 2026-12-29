@@ -3228,3 +3228,6 @@ body.embedded #orderForm .consignee-editor textarea {
 @media (prefers-reduced-motion: reduce) {
   .pi-preview-status.is-generating::before { animation: none; }
 }
+
+.pi-gst-required { color: #dc2626; margin-left: 4px; font-weight: 600; }
+.pi-gst-field[hidden], .pi-gst-required[hidden] { display: none !important; }

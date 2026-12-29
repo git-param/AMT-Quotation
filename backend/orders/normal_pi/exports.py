@@ -328,10 +328,67 @@ def rich_required(sheet,row,col,value,cell_format,required_format):
     sheet.write_rich_string(row,col,*rich,cell_format)
 
 
+def ensure_export_gst(model, doc):
+    """Keep the required India GST line visible in exported party details."""
+    if str(doc.get('order', {}).get('destination', '')).strip().upper() != 'INDIA':
+        return model
+    from backend.orders.locations import gst_number, GST_LINE
+    consignee = doc.get('delivery', {}).get('consignee_text', '')
+    number = gst_number(consignee)
+    if number and number.casefold() != '*required':
+        return model
+    parties = next(section for section in model['sections'] if section['name'] == 'parties')
+    cell = parties['rows'][-1][0]
+    lines = cell['text'].splitlines()
+    position = next((i for i, line in enumerate(lines) if GST_LINE.match(line)), None)
+    if position is None:
+        position = next((i + 1 for i, line in enumerate(lines)
+                         if line.strip().upper() == 'INDIA'), 0)
+    else:
+        lines.pop(position)
+    lines.insert(position, 'GST No.: *required')
+    cell['text'] = '\n'.join(lines)
+    return model
+
+
+def place_export_gst(model, doc):
+    """Place the shared GST value in the buyer block for a separate Indian buyer."""
+    from backend.orders.locations import address_only, party_country, GST_LINE
+    destination = str(doc.get('order', {}).get('destination', '')).strip().upper()
+    if destination != 'INDIA':
+        return model
+    delivery = doc.get('delivery', {})
+    buyer = delivery.get('buyer_text', '')
+    consignee = delivery.get('consignee_text', '')
+    source = (doc.get('source_state') or {}).get('delivery') or {}
+    fallback = (source.get('billing_address') or {}).get('country') or destination
+    country = party_country(buyer, fallback)
+    if country.upper() != 'INDIA':
+        return model
+    def address(value):
+        lines = [' '.join(line.split()).casefold()
+                 for line in address_only(value, 'INDIA').splitlines() if line.strip()]
+        return lines[1:] if len(lines) > 1 else lines
+    separate = delivery.get('buyer_is_separate') is True
+    if buyer.strip() == '(Same as consignee)' or not (separate or address(buyer) != address(consignee)):
+        return model
+    parties = next(section for section in model['sections'] if section['name'] == 'parties')
+    consignee_cell = parties['rows'][-1][0]
+    buyer_cell = parties['rows'][1][1]
+    lines = consignee_cell['text'].splitlines()
+    gst_lines = [line for line in lines if GST_LINE.match(line)]
+    if not gst_lines:
+        return model
+    consignee_cell['text'] = '\n'.join(line for line in lines if not GST_LINE.match(line))
+    buyer_lines = [line for line in buyer_cell['text'].splitlines() if not GST_LINE.match(line)]
+    buyer_cell['text'] = '\n'.join([*buyer_lines, gst_lines[0]])
+    return model
+
+
 def pdf(doc):
     regular,bold=fonts()
     output=BytesIO();width,height=A4;margin=12*mm;usable=width-2*margin
-    model=merge_delivery_terms_export(merge_export_words(layout(doc)));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
+    model=merge_delivery_terms_export(merge_export_words(place_export_gst(ensure_export_gst(layout(doc),doc),doc)));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
     def image(name,w):
         data=asset(doc,name)
         with PILImage.open(data) as im:h=w*im.height/im.width
@@ -490,7 +547,7 @@ def xlsx(doc):
     sheet=book.add_worksheet('Proforma Invoice');sheet.hide_gridlines(2)
     sheet.ignore_errors({'number_stored_as_text':'A1:K1048576'})
     sheet.set_paper(9);sheet.set_portrait();sheet.set_margins(.47,.47,.47,.47)
-    model=merge_delivery_terms_export(merge_export_words(layout(doc)))
+    model=merge_delivery_terms_export(merge_export_words(place_export_gst(ensure_export_gst(layout(doc),doc),doc)))
     for index,width in enumerate(model['widths']):sheet.set_column(index,index,width)
     formats={};format_values={}
     symbol=currency_symbol(doc['currency'])

@@ -5,7 +5,7 @@ is a layout definition only; it never opens a workbook or changes PI amounts.
 """
 from decimal import Decimal
 import re
-from backend.orders.locations import party_parts, address_only, COUNTRIES
+from backend.orders.locations import party_parts, address_only, COUNTRIES, party_country
 from backend.orders.terms_config import TERMS_BY_CURRENCY, RETURN_POLICY_TEXT, RETURN_POLICY_LABEL
 
 WIDTHS = [5,15.85546875,19.5703125,11.7109375,14.42578125,
@@ -68,6 +68,12 @@ def layout(doc):
     def party_cell(col,span,value,path,**extra):
         buyer_country=''
         editor_value=value
+        if path=='delivery.buyer_text':
+            source=(doc.get('source_state') or {}).get('delivery') or {}
+            fallback=(source.get('billing_address') or {}).get('country') or ''
+            if not doc['delivery'].get('buyer_is_separate'):
+                fallback=doc['order'].get('destination','')
+            buyer_country=party_country(value,fallback)
         if path in ('delivery.buyer_text','delivery.notify_text'):
             linked=doc['delivery'].get('notify_is_same')
             separate=doc['delivery'].get('buyer_is_separate') if path=='delivery.buyer_text' else (None if linked is None else not linked)

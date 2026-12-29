@@ -1042,4 +1042,94 @@ class NativePiTests(unittest.TestCase):
             self.assertTrue(ET.fromstring(book.read('xl/drawings/drawing1.xml')).findall('.//{*}srcRect'))
 
 
+class PdfGstTests(unittest.TestCase):
+    setUpBase=NativePiTests.setUpBase
+    setUp=NativePiTests.setUp
+    preview=NativePiTests.preview
+    as_user=NativePiTests.as_user
+    create=NativePiTests.create
+    assign=NativePiTests.assign
+    enquiry=NativePiTests.enquiry
+    share=NativePiTests.share
+
+    def direct(self, **changes):
+        changes.pop('pi_reference', None)
+        changes['lines']=[{'sku':'PART','description':'Part','quantity':'3','unit_price':'12.34',
+            'currency':'USD','hsn_code':'85371090','item_condition':'Used / Second Hand',
+            'uom':'PCs','manual_entry':True}]
+        return NativePiTests.direct(self, **changes)
+
+    def test_pdf_prints_missing_india_gst_in_red_for_normal_and_bulk(self):
+        from reportlab.platypus import Paragraph
+        from backend.orders.normal_pi.exports import ensure_export_gst
+        from backend.orders.pi_layout import layout
+        original=self.preview()['document']
+        for kind in ('normal','bulk'):
+            with self.subTest(kind=kind):
+                doc=deepcopy(original)
+                doc['pi_format']=kind
+                doc['bulk_description']='Spare parts'
+                doc['order']['destination']='INDIA'
+                doc['delivery']['consignee_text']='Company\nStreet\nINDIA\nTel/Phone: +919876543210'
+                with patch('backend.orders.'+kind+'_pi.exports.Paragraph',wraps=Paragraph) as paragraph:
+                    raw=pi_exports.pdf(doc)
+                self.assertTrue(raw.startswith(b'%PDF'))
+                self.assertTrue(any('GST No.: <font color="#dc2626">*required</font>' in str(call.args[0])
+                                    for call in paragraph.call_args_list))
+                self.assertNotIn('*required',doc['delivery']['consignee_text'])
+                doc['delivery']['consignee_text']+='\nGST No.: 24TEST123'
+                model=ensure_export_gst(layout(doc),doc)
+                self.assertNotIn('*required',str(next(x for x in model['sections'] if x['name']=='parties')))
+
+
+    def test_generated_pdf_and_excel_place_gst_with_separate_buyer(self):
+        from reportlab.platypus import Paragraph
+        original=self.preview()['document']
+        for kind in ('normal','bulk'):
+            with self.subTest(kind=kind):
+                doc=deepcopy(original)
+                doc['pi_format']=kind
+                doc['bulk_description']='Spare parts'
+                doc['order']['destination']='INDIA'
+                doc['delivery'].update(
+                    consignee_text='Consignee Ltd\n12 Harbour Road\nINDIA\nGST No.: 27TEST123\nTel/Phone: +919876543210',
+                    buyer_text='Buyer Ltd\n34 Market Street',
+                    buyer_is_separate=True)
+                with patch('backend.orders.'+kind+'_pi.exports.Paragraph',wraps=Paragraph) as paragraph:
+                    raw=pi_exports.pdf(doc)
+                self.assertTrue(raw.startswith(b'%PDF'))
+                self.assertTrue(any('Buyer Ltd' in str(call.args[0]) and 'GST No.: 27TEST123' in str(call.args[0])
+                                    for call in paragraph.call_args_list))
+                with ZipFile(BytesIO(pi_exports.xlsx(doc))) as book:
+                    strings=ET.fromstring(book.read('xl/sharedStrings.xml'))
+                    values=[''.join(node.itertext()) for node in strings]
+                    sheet=ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                    gst_cells=[]
+                    for cell in sheet.findall('.//{*}c'):
+                        if cell.get('t')!='s':continue
+                        value=values[int(cell.find('{*}v').text)]
+                        if 'GST No.: 27TEST123' in value:gst_cells.append((cell.get('r'),value))
+                    self.assertEqual(len(gst_cells),1)
+                    self.assertRegex(gst_cells[0][0],r'^F\d+$')
+                    self.assertIn('Buyer Ltd',gst_cells[0][1])
+                self.assertIn('GST No.: 27TEST123',doc['delivery']['consignee_text'])
+
+
+    def test_workspace_buyer_country_carries_into_preview(self):
+        from backend.orders.pi_layout import layout
+        from backend.orders.locations import party_country
+        response=self.client.put(f'/api/orders/{self.order_id}',json={'delivery':{
+            'buyer_is_separate':True,'buyer_text':'Buyer Ltd\n34 Market Street\nCANADA'}})
+        self.assertEqual(response.status_code,200,response.json)
+        preview=self.preview()
+        parties=next(section for section in preview['layout']['sections'] if section['name']=='parties')
+        self.assertEqual(parties['rows'][1][1]['buyer_country'],'CANADA')
+        doc=deepcopy(preview['document'])
+        doc['delivery']['buyer_text']='Buyer Ltd\n34 Market Street'
+        doc['source_state']['delivery']['billing_address']={'country':'CANADA'}
+        parties=next(section for section in layout(doc)['sections'] if section['name']=='parties')
+        self.assertEqual(parties['rows'][1][1]['buyer_country'],'CANADA')
+        self.assertEqual(party_country('Buyer Ltd\nCountry: INDIA','CANADA'),'INDIA')
+
+
 if __name__=='__main__':unittest.main()

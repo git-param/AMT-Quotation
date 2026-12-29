@@ -18,7 +18,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, Image, LongTable, PageBreak, NextPageTemplate
 
-from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, legal_notice_pdf, merge_export_words, merge_delivery_terms_export
+from backend.orders.normal_pi.exports import section_borders, rich_required, fonts, inr_font, _font_lock, office_address_pdf, office_address_png, legal_notice_pdf, merge_export_words, merge_delivery_terms_export, ensure_export_gst, place_export_gst
 from backend.orders.bulk_pi.layout import layout, terms, quantity_summary, annexure_section, ANNEXURE_WIDTHS, annexure_words, WIDTHS
 from backend.orders.terms_config import RETURN_POLICY_LABEL, RETURN_POLICY_URL
 
@@ -34,7 +34,7 @@ def clip_workbook_header(raw):
 def pdf(doc):
     regular,bold=fonts()
     output=BytesIO();width,height=A4;margin=12*mm;usable=width-2*margin
-    model=merge_delivery_terms_export(merge_export_words(layout(doc)));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
+    model=merge_delivery_terms_export(merge_export_words(place_export_gst(ensure_export_gst(layout(doc),doc),doc)));weights=model['widths'];columns=[usable*w/sum(weights) for w in weights]
     def image(name,w):
         data=asset(doc,name)
         with PILImage.open(data) as im:h=w*im.height/im.width
@@ -249,7 +249,7 @@ def xlsx(doc):
     sheet=book.add_worksheet('Proforma Invoice');sheet.hide_gridlines(2)
     sheet.ignore_errors({'number_stored_as_text':'A1:K1048576'})
     sheet.set_paper(9);sheet.set_portrait();sheet.set_margins(.47,.47,.47,.47)
-    model=merge_delivery_terms_export(merge_export_words(layout(doc)))
+    model=merge_delivery_terms_export(merge_export_words(place_export_gst(ensure_export_gst(layout(doc),doc),doc)))
     for index,width in enumerate(model['widths']):sheet.set_column(index,index,width)
     formats={};format_values={}
     symbol=currency_symbol(doc['currency'])

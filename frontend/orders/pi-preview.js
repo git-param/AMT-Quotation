@@ -12,6 +12,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   let calculationTimer=null,calculationVersion=0,calculated=[];
   let rateHeaders=[];
   let savedValues=new Map();
+  let gstEditor=null;
   function updateRateHeading(){
     const units=new Set(state.document.totals.lines.map((line,index)=>{
       const value=inputs.find(item=>item.path===`lines.${index}.uom`)?.input.value||line.uom||'PCs';
@@ -50,8 +51,64 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   function valueOf(item) {
     if(!item.primaryInput)return item.input.value;
     const primary=item.primaryInput.value, secondary=item.input.value;
-    if(primary===item.initialPrimary&&secondary===item.initialSecondary)return item.originalText;
-    return [primary,secondary].filter(Boolean).join(item.separator);
+    const gst=item.gstEditor;
+    if(primary===item.initialPrimary&&secondary===item.initialSecondary&&
+       (!gst||!gst.active||gst.input.value===gst.initialValue))return item.originalText;
+    const value=[primary,secondary].filter(Boolean).join(item.separator);
+    return gst?.active?window.orderLocations.withGst(value,gst.input.value.trim()):value;
+  }
+  function refreshGstEditor(){
+    if(!gstEditor)return;
+    const gst=gstEditor;
+    const destination=inputs.find(item=>item.path==='order.destination')?.input.value||state.document.order.destination||'';
+    const buyer=inputs.find(item=>item.path==='delivery.buyer_text');
+    const buyerCountry=buyer?.buyerCountry?.value||'';
+    const india=destination.trim().toUpperCase()==='INDIA';
+    const strip=value=>value.split('\n').filter(line=>!/^\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:/i.test(line)).join('\n');
+    if(india&&!gst.active){
+      const combined=[gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n');
+      gst.input.value=window.orderLocations.gstNumber(combined).replace(/^\*required$/i,'');
+      gst.party.input.value=strip(gst.party.input.value);
+      gst.active=true;
+    }else if(!india&&gst.active){
+      const combined=window.orderLocations.withGst([gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n'),'');
+      const parts=window.orderLocations.partyParts(combined,destination);
+      gst.party.primaryInput.value=parts[0];gst.party.input.value=parts[1];
+      gst.active=false;
+    }
+    if(!gst.active){gst.wrap.hidden=true;return;}
+    const address=(value,country)=>{
+      const lines=window.orderLocations.addressOnly(value,country).split('\n').map(line=>line.trim().replace(/\s+/g,' ').toLowerCase()).filter(Boolean);
+      return (lines.length>1?lines.slice(1):lines).join('\n');
+    };
+    const consigneeText=[gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n');
+    const different=buyer&&address(buyer.input.value,buyerCountry)!==address(consigneeText,destination);
+    const separate=state.document.delivery.buyer_is_separate===true;
+    const target=buyer&&buyerCountry.trim().toUpperCase()==='INDIA'&&(different||separate)?buyer.group:gst.party.group;
+    if(gst.wrap.parentElement!==target)target.append(gst.wrap);
+    gst.wrap.hidden=false;
+    const missing=!gst.input.value.trim()||gst.input.value.trim().toLowerCase()==='*required';
+    gst.indicator.hidden=!missing;
+    gst.input.setAttribute('aria-invalid',String(missing));
+  }
+  function setupGstEditor(){
+    const party=inputs.find(item=>item.path==='delivery.consignee_text');
+    if(!party?.primaryInput)return;
+    const wrap=node('label',undefined,'pi-field pi-gst-field');
+    const title=node('span','GST No.');
+    const indicator=node('span','*Required','pi-gst-required');
+    title.append(indicator);
+    const input=node('input');input.type='text';input.setAttribute('aria-label','GST No.');
+    wrap.append(title,input);
+    gstEditor={party,wrap,input,indicator,active:false,initialValue:window.orderLocations.gstNumber(party.originalText).replace(/^\*required$/i,'')};
+    party.gstEditor=gstEditor;
+    input.oninput=()=>{
+      status.textContent='Unsaved preview changes. Update preview to save your changes.';
+      printFrame.hidden=true;paper.hidden=false;refreshGstEditor();
+    };
+    refreshGstEditor();
+    party.initialPrimary=party.primaryInput.value;
+    party.initialSecondary=party.input.value;
   }
   function contactWarnings(notify=false){
     const party=inputs.find(item=>item.path==='delivery.consignee_text');
@@ -67,7 +124,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       ['Email',/^\s*E-?mail[ \t]*:[ \t]*(.*)$/im]
     ]){
       if(label==='GST No.'&&destination.trim().toUpperCase()!=='INDIA')continue;
-      const value=(label==='GST No.'?(gstParty?.input.value||''):details).match(pattern)?.[1].trim()||'';
+      const value=label==='GST No.'&&gstEditor?.active?gstEditor.input.value.trim():(label==='GST No.'?(gstParty?.input.value||''):details).match(pattern)?.[1].trim()||'';
       if(!value||value.includes('*required')||(label==='Tel/Phone'&&value.replace(/\D/g,'').length<7))missing.push(label==='GST No.'&&separateBuyer?'Buyer GST No.':label);
     }
     if(notify&&missing.length){
@@ -105,6 +162,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
           if(consignee.primaryInput){const [primary,secondary]=window.orderLocations.partyParts(value,input.value);consignee.primaryInput.value=primary;consignee.input.value=secondary;}
           else consignee.input.value=value;
           fitText(consignee.input);
+          refreshGstEditor();
           contactWarnings();
         }
       };
@@ -129,6 +187,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       }
       if(path.endsWith('.uom'))updateRateHeading();
       if(path==='shipping_charges'||path==='bank_charges'||/^lines\.\d+\.(quantity|unit_price|line_total|uom)$/.test(path))scheduleCalculation();
+      refreshGstEditor();
       contactWarnings();
     };
     wrap.append(input);
@@ -146,11 +205,12 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
         buyerCountry=node('input');buyerCountry.type='text';buyerCountry.setAttribute('list','orderCountries');
         buyerCountry.setAttribute('aria-label','Buyer country');
         const explicit=value.match(/^\s*Country[ \t]*:[ \t]*(.*)$/im);
-        buyerCountry.value=initialBuyerCountry||explicit?.[1]?.trim()||value.split('\n').slice(1).map(line=>line.trim()).find(line=>window.orderLocations.isCountry(line))||'';
+        buyerCountry.value=initialBuyerCountry||explicit?.[1]?.trim()||value.split('\n').slice(1).map(line=>line.trim()).find(line=>window.orderLocations.isCountry(line)||line.toUpperCase()==='INDIA')||(state.document.order.destination==='INDIA'?'INDIA':'');
         buyerCountry.dataset.previousCountry=buyerCountry.value||state.document.order.destination||'';
         countryWrap.append(buyerCountry);group.append(countryWrap);
       }
       const input=field(group,path==='delivery.buyer_text'?'Buyer details':'Notify details',value,path,true);
+      inputs.at(-1).group=group;
       if(path==='delivery.buyer_text'){
         const surface=node('div',undefined,'pi-contact-surface');
         const mirror=node('div',undefined,'pi-contact-mirror');
@@ -165,6 +225,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
         input.addEventListener('scroll',()=>{mirror.scrollTop=input.scrollTop;});
       }
       if(buyerCountry){
+        buyerCountry.oninput=()=>refreshGstEditor();
         buyerCountry.onchange=()=>{
           const previous=buyerCountry.dataset.previousCountry||state.document.order.destination||'';
           const country=buyerCountry.value.trim().toUpperCase();buyerCountry.value=country;
@@ -177,8 +238,9 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
         };
         input.addEventListener('input',()=>{
           const explicit=input.value.match(/^\s*Country[ \t]*:[ \t]*(.*)$/im);
-          buyerCountry.value=explicit?.[1]?.trim()||input.value.split('\n').slice(1).map(line=>line.trim()).find(line=>window.orderLocations.isCountry(line))||'';
+          buyerCountry.value=explicit?.[1]?.trim()||input.value.split('\n').slice(1).map(line=>line.trim()).find(line=>window.orderLocations.isCountry(line)||line.toUpperCase()==='INDIA')||buyerCountry.value;
           buyerCountry.dataset.previousCountry=buyerCountry.value||state.document.order.destination||'';
+          refreshGstEditor();
         });
         if(inputs.at(-1)?.path==='delivery.buyer_text')inputs.at(-1).buyerCountry=buyerCountry;
       }
@@ -205,6 +267,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     input.addEventListener('scroll',()=>{mirror.scrollTop=input.scrollTop;});
     const entry=inputs.at(-1);
     entry.primaryInput=primaryInput;
+    entry.group=group;
     entry.initialPrimary=primaryInput.value;
     entry.initialSecondary=input.value;
     entry.originalText=value;
@@ -262,7 +325,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   }
   function render(){
     if(calculationTimer)clearTimeout(calculationTimer);calculationVersion++;calculated=[];
-    host.replaceChildren();host.hidden=false;inputs=[];rateHeaders=[];
+    host.replaceChildren();host.hidden=false;inputs=[];rateHeaders=[];gstEditor=null;
     toolbar=node('div',undefined,'pi-preview-toolbar');host.append(toolbar);
     button('Close preview',async()=>{host.hidden=true;await onClosed();});
     if(!issued){
@@ -312,6 +375,8 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const scroll=node('div',undefined,'pi-paper-scroll');paper=node('article',undefined,'pi-paper');scroll.append(paper);host.append(scroll);
     printFrame=node('iframe');printFrame.title='Exact PI PDF print preview';printFrame.className='pi-print-frame';printFrame.hidden=true;host.append(printFrame);
     renderGrid();
+    setupGstEditor();
+    if(issued&&gstEditor)gstEditor.input.disabled=true;
     savedValues=new Map(inputs.map(item=>[item.path,valueOf(item)]));
     contactWarnings();
   }

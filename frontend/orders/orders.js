@@ -596,6 +596,13 @@ el('orderForm').onsubmit=async event=>{
     if(!clientData)throw new Error('Choose a client before saving.');
     el('destination').value=el('destination').value.trim().toUpperCase();setIndiaCurrency();
     el('consigneeCountry').value=el('destination').value;
+    if(!el('buyer_same').checked){
+      const country=el('buyerCountry').value.trim().toUpperCase();
+      const previous=buyerCountryFromText(el('buyer_text').value);
+      if(country&&country!==previous){
+        el('buyer_text').value=window.orderLocations.countryBlock(el('buyer_text').value,country,[previous]);
+      }
+    }
     syncConsigneeText();
     el('consignee_text').value=window.orderLocations.countryBlock(el('consignee_text').value,el('destination').value);
     if(el('destination').value==='INDIA'){
