@@ -21,6 +21,7 @@ from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, 
 
 from backend.orders.normal_pi.layout import layout,terms
 from backend.orders.company_profile import COMPANY_PI_PROFILE
+from backend.orders.contact_markers import order_contacts
 from backend.orders.terms_config import RETURN_POLICY_LABEL, RETURN_POLICY_URL
 
 _font_lock = Lock()
@@ -323,9 +324,21 @@ def rich_required(sheet,row,col,value,cell_format,required_format):
         return
     rich=[]
     for index,part in enumerate(parts):
-        if part:rich.append(part)
+        # Without a format, text after a marker falls back to Excel's Calibri.
+        if part:rich.extend((cell_format,part) if rich else (part,))
         if index<len(parts)-1:rich.extend((required_format,'*required'))
     sheet.write_rich_string(row,col,*rich,cell_format)
+
+
+def excel_number(value):
+    """Return a value Excel can calculate with, or None if cents would be lost.
+
+    Excel keeps 15 significant digits. Discounted rates carry 8 decimals, so a
+    large one is rounded there instead of being written as text, which made
+    every formula using it show #VALUE!.
+    """
+    number=Decimal(value)
+    return float(format(number,'.15g')) if abs(number)<Decimal('1e13') else None
 
 
 def ensure_export_gst(model, doc):
@@ -337,6 +350,9 @@ def ensure_export_gst(model, doc):
     number = gst_number(consignee)
     if number and number.casefold() != '*required':
         return model
+    buyer_number = gst_number(doc.get('delivery', {}).get('buyer_text', ''))
+    if buyer_number and buyer_number.casefold() != '*required':
+        return model  # The GST number is already given under the buyer.
     parties = next(section for section in model['sections'] if section['name'] == 'parties')
     cell = parties['rows'][-1][0]
     lines = cell['text'].splitlines()
@@ -353,7 +369,7 @@ def ensure_export_gst(model, doc):
 
 def place_export_gst(model, doc):
     """Place the shared GST value in the buyer block for a separate Indian buyer."""
-    from backend.orders.locations import address_only, party_country, GST_LINE
+    from backend.orders.locations import address_only, party_country, GST_LINE, COUNTRIES
     destination = str(doc.get('order', {}).get('destination', '')).strip().upper()
     if destination != 'INDIA':
         return model
@@ -381,7 +397,7 @@ def place_export_gst(model, doc):
         return model
     consignee_cell['text'] = '\n'.join(line for line in lines if not GST_LINE.match(line))
     buyer_lines = [line for line in buyer_cell['text'].splitlines() if not GST_LINE.match(line)]
-    buyer_cell['text'] = '\n'.join([*buyer_lines, gst_lines[0]])
+    buyer_cell['text'] = order_contacts('\n'.join([*buyer_lines, gst_lines[0]]), {*COUNTRIES, 'INDIA'})
     return model
 
 
@@ -564,7 +580,7 @@ def xlsx(doc):
         if 'amount' in kind:values.update(align='center',num_format='"'+symbol+'" #,##0.00')
         format_values[kind]=values
         formats[kind]=book.add_format(values)
-    required_format=book.add_format({'font_color':'#dc2626'})
+    required_format=book.add_format({**format_values[''],'font_color':'#dc2626'})
     def image(name,row,col,w,h):
         data=asset(doc,name)
         with PILImage.open(data) as im:
@@ -629,7 +645,7 @@ def xlsx(doc):
                     if cell['span']>1:sheet.merge_range(row_index,col,row_index,end,'',fmt)
                     if number:
                         decimal=Decimal(cell['text'])
-                        if len(decimal.as_tuple().digits)<=15:sheet.write_number(row_index,col,float(decimal),fmt)
+                        if excel_number(decimal) is not None:sheet.write_number(row_index,col,excel_number(decimal),fmt)
                         else:sheet.write_string(row_index,col,symbol+' '+cell['text'],fmt)
                     elif cell.get('party') and cell.get('field') in ('delivery.consignee_text','delivery.buyer_text'):
                         rich_required(sheet,row_index,col,value,fmt,required_format)

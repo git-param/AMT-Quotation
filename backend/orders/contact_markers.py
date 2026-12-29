@@ -1,4 +1,4 @@
-"""Show '*required' beside missing consignee contacts, the way GST No. does.
+"""Lay out party contacts: fixed line order, and '*required' beside missing ones.
 
 The marker is added only when a PI is laid out, so the preview, PDF and Excel
 all show it, while the saved order keeps just the details the user entered.
@@ -12,6 +12,10 @@ CONTACTS = (
     ('PIC', re.compile(r'^\s*PIC\s*:\s*(.*)$', re.I)),
     ('Email', re.compile(r'^\s*E-?mail\s*:\s*(.*)$', re.I)),
 )
+
+
+GST = re.compile(r'^\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:', re.I)
+COUNTRY = re.compile(r'^\s*Country\s*:', re.I)
 
 
 def _is_missing(label, value):
@@ -37,6 +41,29 @@ def add_required(text):
                      if any(other.match(line) for _, other in CONTACTS[index + 1:])]
             lines.insert(later[0] if later else len(lines), f'{label}: {MARKER}')
     return '\n'.join(lines)
+
+
+def order_contacts(text, countries=()):
+    """Always print: address, Country, GST, Tel/Phone, PIC, Email, anything else."""
+    lines = text.splitlines()
+    patterns = [GST, *(pattern for _, pattern in CONTACTS)]
+    known = {str(name).strip().upper() for name in countries if name}
+    contact_rows = [row for row, line in enumerate(lines) if any(p.match(line) for p in patterns)]
+    # Line 0 is the company name. A city can share its country's name (Singapore),
+    # so the country is an explicit 'Country:' line, or else the last match.
+    explicit = [row for row, line in enumerate(lines) if row and COUNTRY.match(line)]
+    named = [row for row, line in enumerate(lines) if row and line.strip().upper() in known]
+    country = (explicit or named or [None])[-1]
+    moved = {*contact_rows, country}
+    first_contact = contact_rows[0] if contact_rows else len(lines)
+    rest = [row for row in range(len(lines)) if row not in moved]
+    ordered = [row for row in rest if row < first_contact]
+    if country is not None:
+        ordered.append(country)
+    for pattern in patterns:
+        ordered += [row for row in contact_rows if pattern.match(lines[row])]
+    ordered += [row for row in rest if row > first_contact]
+    return '\n'.join(lines[row] for row in ordered)
 
 
 def strip_required(text):

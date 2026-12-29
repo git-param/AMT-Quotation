@@ -86,22 +86,6 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const buyerCountry=buyer?.buyerCountry?.value||'';
     const india=destination.trim().toUpperCase()==='INDIA';
     const strip=value=>value.split('\n').filter(line=>!/^\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:/i.test(line)).join('\n');
-    if(india&&!gst.active){
-      const combined=[gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n');
-      gst.input.value=window.orderLocations.gstNumber(combined).replace(/^\*required$/i,'');
-      gst.party.input.value=strip(gst.party.input.value);
-      // Redraw the coloured copy behind the box; it still held the GST line,
-      // which pushed every contact one row down.
-      fitText(gst.party.input);
-      gst.active=true;
-    }else if(!india&&gst.active){
-      const combined=window.orderLocations.withGst([gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n'),'');
-      const parts=window.orderLocations.partyParts(combined,destination);
-      gst.party.primaryInput.value=parts[0];gst.party.input.value=parts[1];
-      fitText(gst.party.primaryInput);fitText(gst.party.input);
-      gst.active=false;
-    }
-    if(!gst.active){gst.wrap.hidden=true;return;}
     const address=(value,country)=>{
       const lines=window.orderLocations.addressOnly(value,country).split('\n').map(line=>line.trim().replace(/\s+/g,' ').toLowerCase()).filter(Boolean);
       return (lines.length>1?lines.slice(1):lines).join('\n');
@@ -109,8 +93,25 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     const consigneeText=[gst.party.primaryInput.value,gst.party.input.value].filter(Boolean).join('\n');
     const different=buyer&&address(buyer.input.value,buyerCountry)!==address(consigneeText,destination);
     const separate=state.document.delivery.buyer_is_separate===true;
-    const target=buyer&&buyerCountry.trim().toUpperCase()==='INDIA'&&(different||separate)?buyer.group:gst.party.group;
-    if(gst.wrap.parentElement!==target)target.append(gst.wrap);
+    // A separate Indian buyer keeps its own GST field. Otherwise GST is a line of
+    // the consignee's contacts, directly below the country as on the printed PI.
+    const ownField=india&&buyer&&buyerCountry.trim().toUpperCase()==='INDIA'&&(different||separate);
+    if(ownField&&!gst.active){
+      gst.input.value=window.orderLocations.gstNumber(consigneeText).replace(/^\*required$/i,'');
+      gst.party.input.value=strip(gst.party.input.value);
+      // Redraw the coloured copy behind the box; it still held the GST line,
+      // which pushed every contact one row down.
+      fitText(gst.party.input);
+      gst.active=true;
+    }else if(!ownField&&gst.active){
+      const kept=[strip(gst.party.input.value)];
+      if(india)kept.push('GST No.: '+(gst.input.value.trim()||'*required'));
+      gst.party.input.value=orderContacts(kept.filter(Boolean).join('\n'));
+      fitText(gst.party.input);
+      gst.active=false;
+    }
+    if(!gst.active){gst.wrap.hidden=true;return;}
+    if(gst.wrap.parentElement!==buyer.group)buyer.group.append(gst.wrap);
     gst.wrap.hidden=false;
     const missing=!gst.input.value.trim()||gst.input.value.trim().toLowerCase()==='*required';
     gst.indicator.hidden=!missing;
@@ -119,13 +120,18 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
   // Same rules as contact_markers.py: prompt for each missing phone, PIC and
   // email, and drop the prompt once a value is entered beside it.
   const contactPatterns=[
+    ['GST No.',/^(\s*GST(?:IN|\s*(?:No\.?|Number))?\s*:)(.*)$/i],
     ['Tel/Phone',/^(\s*(?:Tel(?:\/Phone)?|Telephone|Phone)\s*:)(.*)$/i],
     ['PIC',/^(\s*PIC\s*:)(.*)$/i],
     ['Email',/^(\s*E-?mail\s*:)(.*)$/i]
   ];
   function markMissingContacts(text){
     const lines=text?text.split('\n'):[];
+    const destination=inputs.find(item=>item.path==='order.destination')?.input.value||state.document.order.destination||'';
+    const buyer=inputs.find(item=>item.path==='delivery.buyer_text')?.input.value||'';
+    const gstNeeded=destination.trim().toUpperCase()==='INDIA'&&!gstEditor?.active&&!window.orderLocations.gstNumber(buyer);
     contactPatterns.forEach(([label,pattern],index)=>{
+      if(label==='GST No.'&&!gstNeeded)return;
       let found=false;
       lines.forEach((line,row)=>{
         const match=line.match(pattern);if(!match)return;
@@ -138,7 +144,19 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       const later=lines.findIndex(line=>contactPatterns.slice(index+1).some(([,other])=>other.test(line)));
       lines.splice(later<0?lines.length:later,0,label+': *required');
     });
-    return lines.join('\n');
+    return orderContacts(lines.join('\n'));
+  }
+  // Same order as contact_markers.py: Country, GST, Tel/Phone, PIC, Email.
+  function orderContacts(text){
+    const lines=text.split('\n'),rank=line=>contactPatterns.findIndex(([,pattern])=>pattern.test(line));
+    const isCountry=line=>line.trim().toUpperCase()==='INDIA'||window.orderLocations.isCountry(line.trim());
+    let country=lines.findLastIndex(line=>/^\s*Country\s*:/i.test(line));
+    if(country<0)country=lines.findLastIndex(isCountry);
+    const first=lines.findIndex(line=>rank(line)>=0),start=first<0?lines.length:first;
+    const rest=lines.map((_,row)=>row).filter(row=>row!==country&&rank(lines[row])<0);
+    return [...rest.filter(row=>row<start),...(country<0?[]:[country]),
+      ...contactPatterns.flatMap((_,index)=>lines.map((__,row)=>row).filter(row=>rank(lines[row])===index)),
+      ...rest.filter(row=>row>start)].map(row=>lines[row]).join('\n');
   }
   function setupGstEditor(){
     const party=inputs.find(item=>item.path==='delivery.consignee_text');

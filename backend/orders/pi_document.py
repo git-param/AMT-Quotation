@@ -409,6 +409,7 @@ def edit(document, edits, *, allow_pi_reference=False):
                 if key=='consignee_text':
                     # '*required' is a prompt on the page, not a contact to save.
                     value=strip_required(value)
+                    if gst_number(value).strip().lower()=='*required':value=with_gst(value,'')
                     _,party,address=parse_block(without_calling_code_only(value),doc['order']['destination'])
                 else:
                     _,party,address=parse_block(value,doc['order']['destination'])
