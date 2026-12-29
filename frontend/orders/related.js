@@ -13,7 +13,10 @@ window.renderRelatedOrders = async (host, scope, canCreate) => {
   const close=document.createElement('button');close.type='button';close.className='btn-sm';close.textContent='Close';close.setAttribute('aria-label','Close order workspace');
   const statusToggle=document.createElement('button');statusToggle.type='button';statusToggle.className='btn-sm order-status-toggle';statusToggle.hidden=true;
   const headerActions=document.createElement('div');headerActions.className='order-dialog-actions';headerActions.append(statusToggle,close);header.append(heading,headerActions);
-  const frame=document.createElement('iframe');frame.title='Client order workspace';dialog.append(header,frame);section.append(dialog);
+  const frame=document.createElement('iframe');frame.title='Client order workspace';
+  const stage=document.createElement('div');stage.className='order-dialog-stage';
+  const loading=document.createElement('p');loading.className='order-dialog-loading';loading.setAttribute('role','status');
+  stage.append(frame,loading);frame.addEventListener('load',()=>{stage.classList.remove('is-loading');loading.textContent='';});dialog.append(header,stage);section.append(dialog);
   let refresh=()=>{};
   let activeOrder=null;
   const onMessage=event=>{
@@ -31,10 +34,17 @@ window.renderRelatedOrders = async (host, scope, canCreate) => {
   statusToggle.onclick=()=>{statusToggle.disabled=true;frame.contentWindow.postMessage({type:'amt-order-toggle-status'},location.origin);};
   function open(extra){
     activeOrder=null;statusToggle.hidden=true;
+    stage.classList.add('is-loading');loading.textContent='Opening PI workspace…';
     frame.src='/orders?'+new URLSearchParams({...scope,embedded:1,...extra});
     window.addEventListener('message',onMessage);document.body.classList.add('order-modal-open');dialog.showModal();
   }
-  close.onclick=()=>dialog.close();
+  /* Ask before closing only when the workspace reports edits that were never saved. */
+  const canClose=()=>{
+    let unsaved='';try{unsaved=frame.contentWindow.piWorkspaceUnsaved?.()||'';}catch{ /* Workspace still loading or on an error page. */ }
+    return !unsaved||window.confirm(`You have unsaved changes in ${unsaved}. Close without saving?`);
+  };
+  close.onclick=()=>{if(canClose())dialog.close();};
+  dialog.addEventListener('cancel',event=>{if(event.target===dialog&&!canClose())event.preventDefault();});
   dialog.onclose=()=>{window.removeEventListener('message',onMessage);document.body.classList.remove('order-modal-open');frame.src='about:blank';refresh();};
   if(canCreate){const add=document.createElement('button');add.type='button';add.className='btn-sm btn-add';add.textContent='+ Add PI';add.onclick=()=>open({new:1});toolbar.append(add);}
 

@@ -38,7 +38,7 @@
                     <p id="summary"></p>
                 </div><button id="refresh" class="btn-sm" type="button">Refresh</button>
             </div>
-            <form id="filters" class="picker"><input id="search" placeholder="PI, PO, PI, enquiry or client"
+            <form id="filters" class="picker"><input id="search" placeholder="PI, PO, enquiry or client"
                     aria-label="Search orders" maxlength="200"><select id="filterStatus" aria-label="PI status">
                     <option value="all">All statuses</option>
                     <option value="draft">Draft</option>
@@ -80,7 +80,7 @@
             <div class="composer-heading">
                 <div class="composer-title-group">
                     <span class="composer-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg></span>
-                    <div><span class="eyebrow">A GOOD DEAL STARTS HERE</span><h2 id="formTitle">New order</h2>
+                    <div><span class="eyebrow">PROFORMA INVOICE</span><h2 id="formTitle">New order</h2>
                     <p id="referenceHint">PI reference is generated when saved.</p></div>
                 </div>
                 <div class="order-status-actions"><button id="composerStatus" class="btn-sm order-status-toggle" type="button" hidden>Complete</button><button id="cancel" class="btn-sm" type="button">Cancel</button></div>
@@ -101,8 +101,8 @@
                             <div class="form-field"><label for="delivery_terms">Delivery terms</label><select id="delivery_terms"><option value="DAP" selected>DAP</option><option value="EXW">Ex-work</option></select></div>
                             <div class="form-field"><label for="delivery_time">Delivery time</label><input id="delivery_time" type="text" value="4 to 6 business days"></div>
                             <div class="form-field"><label for="dispatch_method">Dispatch By</label><input id="dispatch_method" type="text" value="DHL/Fedex/Aramex"></div>
-                            <div class="form-field"><label for="shipping_charges">Shipping charges (order currency)</label><input id="shipping_charges" type="number" min="0" step="0.01" value="0"></div>
-                            <div class="form-field"><label for="bank_charges">Bank charges (order currency)</label><input id="bank_charges" type="number" min="0" step="0.01" value="0"></div>
+                            <div class="form-field"><label for="shipping_charges">Shipping charges <span class="field-required">(order currency)</span></label><input id="shipping_charges" type="number" min="0" step="0.01" value="0"></div>
+                            <div class="form-field"><label for="bank_charges">Bank charges <span class="field-required">(order currency)</span></label><input id="bank_charges" type="number" min="0" step="0.01" value="0"></div>
                         </div>
                             <div class="order-parties order-party-texts composer-parties">
                                 <fieldset>
@@ -148,12 +148,14 @@
         <section id="detail" class="panel" hidden>
             <div class="source-toolbar order-record-header">
                 <div><span class="eyebrow">CLIENT PI</span>
-                    <h2 id="detailTitle"></h2>
+                    <div class="record-title-row"><h2 id="detailTitle"></h2><button id="copyReference" class="record-copy" type="button" hidden>Copy</button><span id="detailChips" class="record-chips" aria-hidden="true"></span></div>
                     <p id="detailAccess"></p>
                 </div>
-                <div><button id="toggleOrderStatus" class="btn-sm order-status-toggle" type="button" hidden>Complete</button><button id="deleteOrder" class="btn-sm btn-del" type="button" hidden>Delete PI</button><button id="editOrder" class="btn-sm" type="button">Edit PI</button><button id="closeDetail"
+                <div><button id="toggleOrderStatus" class="btn-sm order-status-toggle" type="button" hidden>Complete</button><button id="deleteOrder" class="btn-sm btn-del" type="button" hidden>Delete PI</button><button id="editOrder" class="btn-sm" type="button">Edit PI</button><button id="jumpToInvoice" class="btn-sm" type="button" hidden>Go to invoice</button><button id="closeDetail"
                         class="btn-sm" type="button">Close</button></div>
             </div>
+            <dl id="detailFacts" class="record-facts" aria-label="PI summary" hidden></dl>
+            <ol id="recordSteps" class="record-steps" aria-label="PI progress" hidden></ol>
             <nav id="recordLinks" class="picker" aria-label="Related records"></nav>
             <div class="order-tabs" role="tablist" aria-label="PI workspace sections"><button id="tabItems"
                     type="button" role="tab" aria-controls="itemsTab">Items &amp; PI</button><button id="tabDetails"
@@ -187,6 +189,7 @@
                             <span class="discount-icon" aria-hidden="true">%</span>
                             <div><span class="discount-eyebrow">Pricing adjustment</span><h3>PI discount</h3><p>Choose a discount and the items it applies to.</p></div>
                         </div>
+                        <div class="discount-body"><div class="discount-main">
                         <div class="fields discount-fields">
                             <div class="form-field"><label for="discountMethod">Discount method</label><select id="discountMethod"><option value="individual">Set discount for each SKU</option><option value="shared">Same discount for selected SKUs</option></select></div>
                             <div class="form-field"><label for="discountType">Give discount by</label><select id="discountType"><option value="percent">Percentage</option><option value="amount">Amount per unit</option></select></div>
@@ -195,10 +198,20 @@
                         </div>
                         <p id="discountLimitHint" class="discount-limit-notice" role="status" aria-live="polite"></p>
                         <p id="discountHint" class="discount-hint">Percentage applies to each selected SKU line, before shipping and GST.</p>
+                        <div id="discountQuick" class="discount-quick" hidden><span id="discountQuickLabel">Quick set</span><div id="discountPresets" class="discount-presets"></div><input id="discountSlider" type="range" min="0" step="0.5" value="0" aria-label="Discount slider" tabindex="-1" hidden></div>
                         <fieldset id="discountSkus" hidden><legend id="discountSkuLegend">Choose items</legend><p id="discountSelectionCount" class="discount-selection-count" role="status"></p><div id="discountSkuChoices"></div></fieldset>
                         <label class="discount-visibility"><input id="discountShow" type="checkbox" role="switch"><span><strong>Show discount in the PI</strong><small>Discounted prices apply even when discount details are hidden.</small></span></label>
                         <label class="discount-visibility"><input id="discountRoundToTen" type="checkbox" role="switch"><span><strong>Round final prices for all SKUs to the nearest 10</strong><small>Rounds each final unit price to the nearest 10. Off by default.</small></span></label>
                         <p id="discountError" class="error" role="alert" hidden></p>
+                        </div>
+                        <aside id="discountCard" class="figure-card" aria-label="Discount summary" hidden>
+                            <p class="figure-label">Discount given</p>
+                            <p class="figure-value"><span id="dealCurrency"></span> <strong id="dealSaved"></strong></p>
+                            <p id="dealNote" class="figure-note"></p>
+                            <dl class="figure-rows"><div><dt>Goods before</dt><dd id="dealBefore"></dd></div><div class="is-strong"><dt>Goods after</dt><dd id="dealAfter"></dd></div></dl>
+                            <div id="dealGauge" class="deal-gauge"><div class="deal-gauge-track"><span></span></div><p id="dealLimit"></p></div>
+                            <p class="figure-foot">Before shipping and GST.</p>
+                        </aside></div>
                         <div class="discount-actions"><button id="removeDiscount" class="btn-sm btn-del" type="button">Remove discount</button><div><button id="cancelDiscount" class="btn-sm" type="button">Cancel</button><button id="applyDiscount" class="btn-sm btn-add" type="submit">Apply discount</button></div></div>
                     </form>
                     <form id="lineForm" class="line-editor" hidden>
@@ -206,6 +219,7 @@
                             <span class="line-editor-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z M13 6l5 5"/></svg></span>
                             <div><span class="line-editor-eyebrow">Item details</span><h3>Edit PI item</h3><p>Update the product description and permitted item details.</p></div>
                         </div>
+                        <div class="line-editor-body"><div class="line-editor-main">
                         <section class="line-editor-group" aria-labelledby="lineProductHeading">
                         <h4 id="lineProductHeading">Product</h4>
                         <div class="fields line-product-fields">
@@ -233,11 +247,23 @@
                             <div class="form-field"><label for="lineHsn">HSN code</label><input id="lineHsn" maxlength="20" placeholder="Enter HSN code"></div>
                             <div class="form-field"><label for="lineCondition">Item condition</label><select id="lineCondition" required><option value="">Choose item condition</option><option>Used / Second Hand</option><option>New / Surplus</option><option>Refurbished</option><option>For part</option></select></div>
                         </div></section>
+                        </div>
+                        <aside id="lineTicket" class="figure-card" aria-label="Line total" hidden>
+                            <p class="figure-label">Line total</p>
+                            <p class="figure-value"><span id="ticketCurrency"></span> <strong id="ticketTotal"></strong></p>
+                            <p id="ticketMath" class="figure-note"></p>
+                            <dl class="figure-rows"><div><dt>Saved total</dt><dd id="ticketSaved"></dd></div><div id="ticketChangeRow"><dt>Change</dt><dd id="ticketChange"></dd></div></dl>
+                        </aside></div>
                         <div class="line-editor-footer">
                             <p><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M8 12l3 3 5-6"/></svg>Current stock is checked before saving.</p>
                             <div><button id="cancelLine" class="btn-sm" type="button">Cancel</button><button class="btn-sm btn-add" type="submit">Save changes</button></div>
                         </div>
                     </form>
+                    <div id="lineTools" class="line-tools" hidden>
+                        <label id="lineFilterField" class="line-filter"><span class="sr-only">Filter items by SKU or description</span><input id="lineFilter" type="search" placeholder="Filter by SKU or description" autocomplete="off"></label>
+                        <p id="lineFilterCount" class="line-filter-count" role="status"></p>
+                        <label id="bulkConditionField" class="line-bulk"><span id="bulkConditionLabel">Set condition for all items</span><select id="bulkCondition"><option value="">Choose item condition</option><option>Used / Second Hand</option><option>New / Surplus</option><option>Refurbished</option><option>For part</option></select></label>
+                    </div>
                     <div class="source-table order-line-table">
                         <table class="tbl order-lines-grid">
                             <colgroup><col class="order-col-item"><col class="order-col-Quantity"><col class="order-col-price"><col class="order-col-amount"><col class="order-col-hsn"><col class="order-col-condition"><col class="order-col-actions"></colgroup>
@@ -256,8 +282,8 @@
                         </table>
                     </div>
                     <div class="item-commercial-toolbar">
-                        <p id="itemDetailsHint">Only the PI number and purchase order number are required for PDF generation.</p><button
-                            id="saveItemDetails" type="button" class="btn-sm btn-add">Save item details</button>
+                        <p id="itemDetailsHint">Only the PI number and purchase order number are required for PDF generation.</p><div class="item-commercial-actions"><button id="discardItemDetails" type="button" class="btn-sm" hidden>Discard changes</button><button
+                            id="saveItemDetails" type="button" class="btn-sm btn-add">Save item details</button></div>
                     </div><datalist id="itemConditions">
                         <option value="New">
                         <option value="Used / Second Hand">
@@ -286,7 +312,6 @@
                                     <option>USD</option>
                                     <option>INR</option><option value="AED">AED (UAE dirham)</option><option value="GBP">GBP (British pound)</option><option value="EUR">EUR (Euro)</option><option value="SGD">SGD (Singapore dollar)</option>
                                 </select></div>
-
                         </div>
                         <div id="bulkDescriptionField" class="form-field bulk-description-field" hidden>
                             <label for="bulkDescription">First-page description</label>
@@ -324,6 +349,7 @@ A lot of Annexure-1</textarea>
     <script src="/static/common/order-locations.js"></script>
     <script src="/static/orders/pi-preview.js"></script>
     <script src="/static/orders/orders.js"></script>
+    <script src="/static/orders/orders-ui.js"></script>
 </body>
 
 </html>

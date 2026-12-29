@@ -24,3 +24,89 @@ body{background:#f5f7fb;color:#334155}
 .pi-search-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @keyframes pi-search-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.pi-search-spinner{animation:none}}
 @media(max-width:700px){.pi-search-page{padding:24px 16px}.pi-search-intro h1{font-size:23px}.pi-search-filters{flex-wrap:wrap;padding:18px}.pi-search-query{flex-basis:100%}.pi-search-field:not(.pi-search-query){flex:1}.pi-search-results-heading{padding:18px;align-items:flex-start;flex-direction:column;gap:7px}.pi-search-footer{padding:18px;align-items:flex-start;flex-direction:column}.pi-search-pagination{width:100%;justify-content:space-between}}
+
+/* Refinement: calmer header, readable small text, dimmed reloads and phone cards. */
+.pi-search-page{--ps-ink:#14304f;--ps-muted:#5b6b80;--ps-line:#e2e8f0;--ps-field:#cbd5e1;padding-top:28px}
+.pi-search-eyebrow{display:none}
+.pi-search-intro{margin-bottom:20px}
+.pi-search-intro h1{margin:0 0 4px;color:var(--ps-ink);font-size:26px;letter-spacing:-.02em;text-wrap:balance}
+.pi-search-intro p{color:var(--ps-muted);font-size:14px}
+.pi-search-panel{border-color:var(--ps-line);border-radius:12px;box-shadow:none}
+.pi-search-filters{padding:18px 20px;background:#fff}
+.pi-search-field{gap:6px}
+.pi-search-field label{color:#334155;font-size:12px}
+.pi-search-field kbd{margin-left:4px;padding:1px 6px;border:1px solid var(--ps-line);border-radius:4px;background:#f8fafc;color:var(--ps-muted);font:inherit;font-size:11px}
+.pi-search-field input,.pi-search-field select{height:42px;border-color:var(--ps-field);border-radius:8px;font-size:14px;color:var(--ps-ink)}
+.pi-search-field input::placeholder{color:var(--ps-muted)}
+.pi-search-query input{padding-left:38px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235b6b80' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 12px 50%/16px}
+.pi-search-field select{-webkit-appearance:none;appearance:none;padding-right:34px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235b6b80' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 11px center/16px}
+.pi-search-page button{border-color:var(--ps-field);color:#334155;font-size:13px;transition:background .15s,border-color .15s}
+.pi-search-page button:hover:not(:disabled){border-color:#94a3b8;background:#f8fafc}
+.pi-search-filters button{height:42px}
+.pi-search-page .pi-search-primary{min-width:104px}
+.pi-search-page .pi-search-primary:hover:not(:disabled){border-color:#1d4ed8;background:#1d4ed8;filter:none}
+.pi-search-page :is(input,select,button,a):focus-visible{outline-color:#93c5fd;outline-offset:1px}
+.pi-search-results-heading{padding:16px 20px}
+.pi-search-results-heading h2{color:var(--ps-ink);font-size:16px}
+.pi-search-results-heading p{color:var(--ps-muted);font-size:13px;font-variant-numeric:tabular-nums}
+.pi-search-table th{padding:11px 20px;color:var(--ps-muted);font-size:12px;letter-spacing:0;text-transform:none}
+.pi-search-table td{padding:12px 20px;color:#334155;font-size:13px;line-height:1.5}
+.pi-search-table tbody{transition:opacity .15s}
+.pi-search-table-wrap[aria-busy="true"] tbody:has(.pi-search-reference){opacity:.5}
+.pi-search-reference{color:var(--ps-ink);font-size:14px;font-variant-numeric:tabular-nums}
+.pi-search-table a{color:#1d4ed8}
+.pi-search-company,.pi-search-po{margin-top:1px;color:var(--ps-muted);font-size:12px}
+.pi-search-page .pi-search-copy{min-height:26px;margin-left:6px;padding:0 7px;border-color:transparent;border-radius:6px;background:transparent;color:var(--ps-muted);font-size:12px}
+.pi-search-page .pi-search-copy:hover:not(:disabled){border-color:transparent;background:#eff6ff;color:#1d4ed8}
+@media(hover:hover){.pi-search-copy{opacity:0}.pi-search-table tr:hover .pi-search-copy,.pi-search-copy:focus-visible{opacity:1}}
+.pi-search-currency{padding:3px 8px;border:0;background:#eef2f7;color:#475569;font-size:12px}
+.pi-search-downloads a,.pi-search-downloads a.pi-search-pdf{min-height:34px;box-sizing:border-box;padding:0 11px;border-color:var(--ps-field);border-radius:8px;background:#fff;color:#334155;font-size:13px}
+.pi-search-downloads a svg{color:#15803d}
+.pi-search-downloads a.pi-search-pdf svg{color:#be123c}
+.pi-search-downloads a:hover,.pi-search-downloads a.pi-search-pdf:hover{border-color:#94a3b8;background:#f8fafc}
+.pi-search-downloads a[aria-busy="true"]{opacity:.6;cursor:progress}
+.pi-search-downloads a[aria-busy="true"] svg{animation:pi-search-bob .7s ease-in-out infinite alternate}
+@keyframes pi-search-bob{to{transform:translateY(2px)}}
+.pi-search-unavailable{color:var(--ps-muted);font-size:12px}
+.pi-search-footer{padding:14px 20px}
+.pi-search-footer>p,.pi-search-pagination span{color:var(--ps-muted);font-size:13px}
+.pi-search-table .pi-search-empty{color:var(--ps-muted)}
+.pi-search-empty strong{color:var(--ps-ink);font-size:15px;margin-bottom:4px}
+.pi-search-empty p{font-size:13px}
+.pi-search-empty button{margin-top:14px}
+.pi-search-table .pi-search-spinner{display:block;margin:0 auto 12px}
+@media(prefers-reduced-motion:reduce){.pi-search-page *{animation:none!important;transition:none!important}}
+@media(max-width:700px){
+  .pi-search-page{padding:20px 14px}
+  .pi-search-field kbd{display:none}
+  .pi-search-filters{padding:16px}
+  .pi-search-field{min-width:0}
+  .pi-search-field input,.pi-search-field select,.pi-search-filters button{height:44px;font-size:16px}
+  .pi-search-filters button{font-size:14px}
+  .pi-search-page .pi-search-primary{min-width:0}
+  .pi-search-results-heading,.pi-search-footer{padding:16px}
+  .pi-search-table-wrap{overflow:visible}
+  .pi-search-table{display:block;min-width:0;border-top:1px solid var(--ps-line)}
+  .pi-search-table thead{display:none}
+  .pi-search-table tbody{display:block}
+  .pi-search-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px;padding:16px;border-bottom:1px solid #edf1f6}
+  .pi-search-table tr:last-child{border-bottom:0}
+  .pi-search-table td{display:block;max-width:none;padding:0;border:0}
+  .pi-search-table td:is(:first-child,:nth-child(2),:last-child),.pi-search-table .pi-search-empty{grid-column:1/-1}
+  .pi-search-table td[data-label]:not(:first-child):not(:last-child)::before{content:attr(data-label);display:block;color:var(--ps-muted);font-size:12px}
+  .pi-search-table .pi-search-empty{padding:32px 8px}
+  .pi-search-downloads a,.pi-search-downloads a.pi-search-pdf{flex:1;justify-content:center;min-height:44px}
+  .pi-search-pagination button{min-height:44px}
+}
+
+/* Workspace character: the search sits on the same navy chart as an open PI. */
+.pi-search-intro{margin:0;padding:28px 28px 92px;border-radius:14px;background:#0d2745 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='260' fill='none' stroke='%237fb2e8' stroke-opacity='.17'%3E%3Cpath d='M640 24C560 6 520 60 440 52S330 96 250 84 120 130 40 190M640 62C570 44 530 98 452 88S344 134 268 122 150 170 84 240M640 100C580 84 540 134 464 124S360 172 288 160 190 206 140 270M640 138C590 124 552 170 478 160S378 208 310 198 232 240 196 280M640 176C600 164 566 206 494 198S398 244 336 236 270 268 252 290M640 214C612 204 580 242 512 234S420 276 366 272'/%3E%3C/svg%3E") right top no-repeat}
+.pi-search-intro h1{color:#fff;font-size:30px}
+.pi-search-intro p{color:#b8c9dd}
+.pi-search-panel{position:relative;margin:-66px 20px 0;border-color:transparent;box-shadow:0 10px 30px #0d27451f}
+.pi-search-reference{padding:2px 7px;border-radius:5px;background:#e3edfb;color:#173f73}
+.pi-search-downloads a{border-color:#a9dcc0;background:#f0faf4;color:#14613a}
+.pi-search-downloads a:hover{border-color:#15803d;background:#dcf5e6}
+.pi-search-downloads a.pi-search-pdf{border-color:#f7c3cd;background:#fff5f6;color:#a3123a}
+.pi-search-downloads a.pi-search-pdf:hover{border-color:#be123c;background:#ffe8ec}
+@media(max-width:700px){.pi-search-intro{padding:22px 18px 80px}.pi-search-intro h1{font-size:24px}.pi-search-panel{margin:-62px 0 0}}

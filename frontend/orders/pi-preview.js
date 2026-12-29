@@ -320,7 +320,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
     finally{busy=false;host.setAttribute('aria-busy','false');status.classList.remove('is-generating');toolbar.querySelectorAll('button').forEach(button=>button.disabled=false);}
   }
   function button(label,callback,primary=false){
-    const control=node('button',label,'btn-sm'+(primary?' btn-add':''));control.type='button';
+    const control=node('button',label,'btn-sm'+(primary?' btn-add':''));control.type='button';control.dataset.action=label.toLowerCase().replaceAll(' ','-');
     control.disabled=busy;control.onclick=()=>run(callback);toolbar.append(control);
   }
   function render(){
@@ -350,10 +350,10 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
         await save(true);
         const previewId=state.preview_id, issueUrl=state.base.replace('/preview','/issue');
         status.classList.add('is-generating');
-        status.textContent='Generating PI… Confirming its number and preparing PDF and Excel.';
+        status.textContent='Generating PIâ€¦ Confirming its number and preparing PDF and Excel.';
         let result=await api(issueUrl,json('POST',{preview_id:previewId}));
         while(result.status==='waiting'){
-          status.textContent=result.message||'Another PI is being generated. Waiting for it to finish…';
+          status.textContent=result.message||'Another PI is being generated. Waiting for it to finishâ€¦';
           await new Promise(resolve=>setTimeout(resolve,result.retry_after_ms||1000));
           if(!state||state.preview_id!==previewId)return;
           result=await api(issueUrl,json('POST',{preview_id:previewId}));
@@ -370,7 +370,7 @@ window.createPiPreview = function (host, api, json, onIssued, onSaved = () => {}
       }
       await window.downloadPiFile(issued[format+'_url'],issued[format+'_filename']);
     },true);
-    status=node('p',issued?'PI '+issued.reference+' issued. Both downloads use this saved invoice.':state.document.reference_pending?'Preview only — the PI number is assigned when Generate PDF or Generate XLSX succeeds.':'Edit fields directly below, then review the PDF print preview. Changes apply to this PI only.','pi-preview-status');
+    status=node('p',issued?'PI '+issued.reference+' issued. Both downloads use this saved invoice.':state.document.reference_pending?'Preview only â€” the PI number is assigned when Generate PDF or Generate XLSX succeeds.':'Edit fields directly below, then review the PDF print preview. Changes apply to this PI only.','pi-preview-status');
     status.role='status';status.tabIndex=-1;host.append(status);
     const scroll=node('div',undefined,'pi-paper-scroll');paper=node('article',undefined,'pi-paper');scroll.append(paper);host.append(scroll);
     printFrame=node('iframe');printFrame.title='Exact PI PDF print preview';printFrame.className='pi-print-frame';printFrame.hidden=true;host.append(printFrame);
