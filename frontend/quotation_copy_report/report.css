@@ -28,6 +28,9 @@ body:has(.qc-page){background:#f4f6fa}
 .qc-page .qc-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--control);margin:0;padding:0 16px;border:1px solid var(--line-strong);border-radius:9px;background:#fff;color:var(--text);font:inherit;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s}
 .qc-page .qc-btn:hover:not(:disabled){border-color:#94a3b8;background:var(--wash)}
 .qc-page .qc-btn:disabled{opacity:.5;cursor:not-allowed}
+.qc-page .qc-btn-apply{min-width:96px;border-color:var(--accent);background:var(--accent);color:#fff}
+.qc-page .qc-btn-apply:hover:not(:disabled){border-color:var(--accent-dark);background:var(--accent-dark)}
+.qc-page .qc-btn-apply:disabled{opacity:1;border-color:var(--line-strong);background:var(--wash);color:#6b7b90}
 .qc-page .qc-btn-excel{border-color:var(--excel);background:var(--excel);color:#fff}
 .qc-page .qc-btn-excel:hover:not(:disabled){border-color:var(--excel-dark);background:var(--excel-dark)}
 .qc-btn svg{width:18px;height:18px}
@@ -51,8 +54,9 @@ body:has(.qc-page){background:#f4f6fa}
 .qc-type-legend li::before,.qc-type::before{content:"";flex:none;width:9px;height:9px;border-radius:3px;background:var(--type)}
 
 /* ---------- Filters ---------- */
-.qc-card{border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:0 1px 2px #0d27450a}
-.qc-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px 24px;margin:0;padding:20px 22px;scroll-margin-top:12px}
+.qc-card{scroll-margin-top:12px;border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:0 1px 2px #0d27450a}
+.qc-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px 24px;margin:0;padding:18px 22px}
+.qc-dates{gap:14px 16px;border-bottom:1px solid var(--line)}
 .qc-field{display:flex;flex-direction:column;gap:7px;min-width:0;margin:0;padding:0;border:0}
 .qc-field-name{flex:1 1 220px;max-width:340px}
 .qc-field :is(label,legend){padding:0;font-size:13px;font-weight:600;color:var(--ink)}
@@ -70,9 +74,10 @@ body:has(.qc-page){background:#f4f6fa}
 .qc-page .qc-checks label:has(:checked){border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
 .qc-checks label::after{content:"";width:9px;height:9px;border-radius:3px;background:var(--type)}
 .qc-page .qc-checks input{flex:none;width:17px;height:17px;padding:0;accent-color:var(--accent);cursor:pointer}
-.qc-custom{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;flex-basis:100%}
-.qc-custom .qc-field{width:180px}
-.qc-date-error{margin:0;padding:0 0 10px;font-weight:600;color:#9f1239}
+.qc-custom{display:flex;gap:12px}
+.qc-custom .qc-field{width:160px}
+.qc-hint{align-self:flex-end;margin:0;line-height:var(--control);font-weight:600;color:#92400e}
+.qc-hint:empty{display:none}
 
 .qc-toolbar{display:flex;align-items:center;gap:8px 10px;padding:12px 22px;border-top:1px solid var(--line)}
 .qc-toolbar p{margin:0;font-variant-numeric:tabular-nums;color:var(--muted)}
@@ -116,7 +121,10 @@ body:has(.qc-page){background:#f4f6fa}
   .qc-field{flex:1 1 100%;max-width:none}
   .qc-segments{display:flex;flex-wrap:wrap}
   .qc-page .qc-segments button{flex:1 1 auto;padding:0 10px}
-  .qc-custom .qc-field{flex:1 1 130px;width:auto}
+  .qc-custom{flex:1 1 100%}
+  .qc-custom .qc-field{flex:1 1 0;width:auto}
+  .qc-btn-apply{flex:1 1 100%}
+  .qc-hint{line-height:1.5}
   .qc-toolbar{flex-wrap:wrap;padding:12px 16px}
   .qc-toolbar .qc-btn{flex-basis:100%}
   .qc-status{margin-inline:16px}
