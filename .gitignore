@@ -10,3 +10,4 @@ __init__.py
 
 # Shared PI generation lock files must retain their inode across requests.
 *.pi-generation.lock
+Secrets/
