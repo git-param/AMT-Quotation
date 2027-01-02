@@ -22,7 +22,7 @@
     <!-- Summary of the rows that match the filters -->
     <section class="qc-summary" aria-label="Summary of matching copies">
       <div class="qc-total">
-        <span id="summaryPeriod">All time</span>
+        <span id="summaryPeriod">This month</span>
         <strong id="summaryCopies">–</strong>
         <span id="summaryDates"></span>
       </div>
@@ -39,23 +39,35 @@
       </div>
     </section>
 
-    <section class="qc-card" aria-label="Quotation copies">
-      <form id="reportFilters" class="qc-filters">
+    <section id="reportCard" class="qc-card" aria-label="Quotation copies">
+      <!-- Dates decide what is loaded, and change only on Apply -->
+      <form id="dateFilter" class="qc-filters qc-dates">
+        <fieldset class="qc-field">
+          <legend>Date</legend>
+          <div id="periodButtons" class="qc-segments">
+            <button type="button" data-period="today" aria-pressed="false">Today</button>
+            <button type="button" data-period="week" aria-pressed="false">This week</button>
+            <button type="button" data-period="month" aria-pressed="true">This month</button>
+            <button type="button" data-period="year" aria-pressed="false">This year</button>
+            <button type="button" data-period="all" aria-pressed="false">All time</button>
+            <button type="button" data-period="custom" aria-pressed="false" aria-controls="customDates" aria-expanded="false">Custom</button>
+          </div>
+        </fieldset>
+        <div id="customDates" class="qc-custom" hidden>
+          <div class="qc-field"><label for="dateFrom">From</label><input id="dateFrom" type="date"></div>
+          <div class="qc-field"><label for="dateTo">To</label><input id="dateTo" type="date"></div>
+        </div>
+        <button id="applyDates" class="qc-btn qc-btn-apply" type="submit" disabled>Apply</button>
+        <p id="dateHint" class="qc-hint" role="status" aria-live="polite"></p>
+      </form>
+
+      <!-- These narrow the loaded rows at once -->
+      <form id="rowFilters" class="qc-filters">
         <div class="qc-field qc-field-name">
           <label for="filterName">Name</label>
           <input id="filterName" type="search" list="nameOptions" placeholder="Type or pick a name" autocomplete="off">
           <datalist id="nameOptions"></datalist>
         </div>
-        <fieldset class="qc-field">
-          <legend>Date</legend>
-          <div id="periodButtons" class="qc-segments">
-            <button type="button" data-period="all" aria-pressed="true">All time</button>
-            <button type="button" data-period="week" aria-pressed="false">This week</button>
-            <button type="button" data-period="month" aria-pressed="false">This month</button>
-            <button type="button" data-period="year" aria-pressed="false">This year</button>
-            <button type="button" data-period="custom" aria-pressed="false" aria-controls="customDates" aria-expanded="false">Custom</button>
-          </div>
-        </fieldset>
         <fieldset class="qc-field">
           <legend>Currency</legend>
           <div id="currencyButtons" class="qc-segments">
@@ -73,11 +85,6 @@
             <label id="otherType" data-type="Other" hidden><input type="checkbox" value="Other">Other</label>
           </div>
         </fieldset>
-        <div id="customDates" class="qc-custom" hidden>
-          <div class="qc-field"><label for="dateFrom">From</label><input id="dateFrom" type="date"></div>
-          <div class="qc-field"><label for="dateTo">To</label><input id="dateTo" type="date"></div>
-          <p id="dateError" class="qc-date-error" role="alert"></p>
-        </div>
       </form>
 
       <div class="qc-toolbar">

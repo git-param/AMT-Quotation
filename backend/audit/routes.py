@@ -10,6 +10,7 @@ from backend.config import FRONTEND_DIR
 from backend.database import get_db
 from backend.quotation_copy_report.excel_export import XLSX_MIME_TYPE, build_quotation_copies_excel
 from backend.quotation_copy_report.formatting import describe_copy_type
+from backend.quotation_copy_report.report_data import clear_saved_copies, get_quotation_copies
 from backend.security.audit import record_action
 
 bp = Blueprint('audit', __name__)
@@ -43,7 +44,16 @@ def audit_rows():
 @bp.route('/api/quotation-copies')
 @permission_required('quotation_copies.view')
 def quotation_copy_rows():
-    return _audit_rows()
+    """Return the quotation copies for the chosen dates, shared between all users."""
+    try:
+        result = get_quotation_copies(
+            request.args.get('period', 'month'),
+            (request.args.get('from') or '').strip(),
+            (request.args.get('to') or '').strip(),
+            refresh=request.args.get('refresh') == '1')
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(result)
 
 
 @bp.route('/api/quotation-copies/export', methods=['POST'])
@@ -178,6 +188,7 @@ def cleanup_audit_logs():
             {'deleted_count': count, 'before': cutoff},
             actor=get_current_user(), connection=connection)
         connection.commit()
+        clear_saved_copies()
         return jsonify(before=cutoff, deleted=count)
     except Exception:
         connection.rollback()
